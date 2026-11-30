@@ -105,7 +105,7 @@ on:
         default: false
         type: boolean
       source:
-        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方master'
+        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
         required: true
         default: 'fanchmwrt'
         type: choice
@@ -163,7 +163,9 @@ jobs:
               R_BRANCH="v25.12.6"
               ;;
             xwrt)
-              # X-WRT 主线只有 21.10 / 22.03 两个版本分支，最新开发在 master
+              # X-WRT 版本号是「年.月」滚动发布（当前 26.10），不像 OpenWrt 那样
+              # 每个版本开分支：master 就是最新发布源码，版本号在构建时注入。
+              # 22.03 分支停留 2022 年已废弃。官方产物见 downloads.x-wrt.com/rom/
               R_URL="https://github.com/x-wrt/x-wrt.git"
               R_BRANCH="master"
               ;;
