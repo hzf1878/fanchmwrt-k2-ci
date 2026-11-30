@@ -105,7 +105,7 @@ on:
         default: false
         type: boolean
       source:
-        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12'
+        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方master'
         required: true
         default: 'fanchmwrt'
         type: choice
@@ -113,6 +113,7 @@ on:
           - fanchmwrt
           - immortalwrt
           - openwrt
+          - xwrt
   push:
     tags:
       - 'v*'
@@ -160,6 +161,11 @@ jobs:
             openwrt)
               R_URL="https://github.com/openwrt/openwrt.git"
               R_BRANCH="v25.12.6"
+              ;;
+            xwrt)
+              # X-WRT 主线只有 21.10 / 22.03 两个版本分支，最新开发在 master
+              R_URL="https://github.com/x-wrt/x-wrt.git"
+              R_BRANCH="master"
               ;;
             *)
               SOURCE="fanchmwrt"
