@@ -104,13 +104,20 @@ on:
         required: true
         default: false
         type: boolean
+      source:
+        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12'
+        required: true
+        default: 'fanchmwrt'
+        type: choice
+        options:
+          - fanchmwrt
+          - immortalwrt
+          - openwrt
   push:
     tags:
       - 'v*'
 
 env:
-  REPO_URL: https://github.com/fanchmwrt/fanchmwrt.git
-  REPO_BRANCH: fanchmwrt-25.12.6
   TZ: Asia/Shanghai
   CCACHE_MAXSIZE: 2G
 
@@ -138,6 +145,39 @@ jobs:
             echo "tag 触发：$REF -> $DEVICE"
           fi
           echo "device=$DEVICE" >> "$GITHUB_OUTPUT"
+
+          # ---- 源码来源解析 ----
+          # fanchmwrt  : 厂商功能版，含 fwx 系列组件（原行为，默认）
+          # immortalwrt: ImmortalWrt 官方 openwrt-25.12 分支
+          # openwrt    : OpenWrt 官方 v25.12 标签
+          SOURCE="${{ github.event.inputs.source }}"
+          [ -z "$SOURCE" ] && SOURCE="fanchmwrt"
+          case "$SOURCE" in
+            immortalwrt)
+              R_URL="https://github.com/immortalwrt/immortalwrt.git"
+              R_BRANCH="openwrt-25.12"
+              ;;
+            openwrt)
+              R_URL="https://github.com/openwrt/openwrt.git"
+              R_BRANCH="v25.12.6"
+              ;;
+            *)
+              SOURCE="fanchmwrt"
+              R_URL="https://github.com/fanchmwrt/fanchmwrt.git"
+              R_BRANCH="fanchmwrt-25.12.6"
+              ;;
+          esac
+          echo "source=$SOURCE"
+          echo "repo=$R_URL @ $R_BRANCH"
+          echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
+          echo "repo_url=$R_URL" >> "$GITHUB_OUTPUT"
+          echo "repo_branch=$R_BRANCH" >> "$GITHUB_OUTPUT"
+
+          # 非 fanchmwrt 源码不含厂商 fwx 组件，USB/图标自愈等 files 覆盖层里的
+          # fwx 相关脚本不适用，构建时跳过（仅打 warning，不中断）。
+          if [ "$SOURCE" != "fanchmwrt" ]; then
+            echo "::notice title=源码=$SOURCE::使用 $R_URL ($R_BRANCH)，厂商 fwx 组件不会包含"
+          fi
           CFG_HASH=$(sha256sum "config/$DEVICE.config" | cut -c1-16)
           echo "cfg_hash=$CFG_HASH" >> "$GITHUB_OUTPUT"
 
@@ -433,7 +473,7 @@ jobs:
 
       - name: Clone upstream source
         run: |
-          git clone --depth=1 -b "$REPO_BRANCH" "$REPO_URL" openwrt
+          git clone --depth=1 -b "${{ steps.params.outputs.repo_branch }}" "${{ steps.params.outputs.repo_url }}" openwrt
           cd openwrt
           echo "Upstream commit: $(git log --oneline -1)"
 
