@@ -705,6 +705,26 @@ jobs:
             fi
           done
 
+          # ===== 厂商 fwx 组件剥离（仅非 fanchmwrt 源码）=====
+          # config/*.config 是针对 fanchmwrt 生成的，其中的 fwx 全家桶来自
+          # fanchmwrt-packages feed（feeds.conf.default: src-git fanchmwrt）。
+          # immortalwrt / openwrt / xwrt 都没有这个 feed，这些包一个都编不出来，
+          # 编译会在 package/install 阶段报 "Cannot install package luci-app-fwx-*"
+          # 然后 Error 255 退出（run #70 就是死在这里，跑了 1h39m）。
+          #
+          # 必须放在 configure_*.py 全部执行完之后：configure_fastnat.py enable 和
+          # configure_ssrplus.py 都会重新写回 luci-app-fwx-fastnat，放前面会被加回来。
+          if [ "${{ steps.params.outputs.source }}" != "fanchmwrt" ]; then
+            echo "=== 源码=${{ steps.params.outputs.source }}：剥离厂商 fwx 组件 ==="
+            python3 ../scripts/strip_fwx.py .config
+            if grep -q "fwx" .config; then
+              echo "::warning title=fwx 残留::仍有 fwx 选项未被剥离，可能编译失败"
+              grep -n "fwx" .config | head -5
+            else
+              echo "  fwx 组件已全部移除 ✓"
+            fi
+          fi
+
           # 包管理器校验：25.12 起官方源只发 apk 格式（packages.adb + index.json），
           # 不再提供 .ipk 和 Packages.gz。固件必须带 apk，否则装不了任何软件包。
           echo "=== 包管理器校验 ==="
