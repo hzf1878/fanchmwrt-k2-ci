@@ -569,6 +569,17 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+          # rust 宿主工具链：feeds/packages/lang/rust/Makefile 里硬编码了
+          # --set=llvm.download-ci-llvm=true，但同时用 x.py --ci false 编译，
+          # 两个参数互相矛盾。download-ci-llvm 会去
+          # ci-artifacts.rust-lang.org/rustc-builds/<commit>/ 下载预编译 LLVM，
+          # 而 rust 1.96.0 这个构件已经 404，bootstrap 直接失败：
+          #   ERROR: failed to download llvm from ci
+          #   ERROR: package/feeds/packages/rust [host] failed to build.
+          # run #72 就是死在这里。关掉它改为本地用源码构建 LLVM。
+          # 必须在 feeds update/install 之后执行，那时 Makefile 才存在。
+          python3 ../scripts/fix_rust_llvm.py
+
           if [ "${{ steps.params.outputs.with_ssrplus }}" = "true" ]; then
             # helloworld 也带 xray-core，与 feeds/packages 的同名包冲突，
             # 会导致 "package/feeds/packages/xray-core failed to build"。
@@ -1047,6 +1058,12 @@ jobs:
               tail -120 /tmp/build2.log 2>/dev/null || tail -120 /tmp/build1.log
               echo "\`\`\`"
             } >> "$GITHUB_STEP_SUMMARY"
+            # job summary 在 Actions 页面是客户端渲染的，脚本抓不到；
+            # annotation 则可以通过 /check-runs/<id>/annotations 直接读取，
+            # 所以把关键错误再以 ::error 形式吐一遍（单条上限约 64KB）。
+            DIAG=$(grep -aiE "ERROR: package|failed to build|Error [0-9]+|\*\*\* \[|Cannot install package|Collected errors|satisfy_dependencies" /tmp/build1.log /tmp/build2.log 2>/dev/null | tail -25)
+            echo "::error title=编译失败诊断(rc=$rc)::$DIAG"
+            echo "::error title=编译末尾20行::$(tail -20 /tmp/build2.log 2>/dev/null || tail -20 /tmp/build1.log)"
             echo "=== 错误摘要 ==="
             grep -aiE "ERROR: package|failed to build|Error [0-9]+" /tmp/build1.log /tmp/build2.log 2>/dev/null | tail -30
             exit 1
