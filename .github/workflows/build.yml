@@ -104,6 +104,11 @@ on:
         required: true
         default: false
         type: boolean
+      with_maofan:
+        description: 'MaoFan 猫点饭主题（现代极简 UI + 家庭网络仪表盘，约 0.5MB。含 maofan-data / maofan-stun / luci-theme-maofan / luci-app-maofan）'
+        required: true
+        default: false
+        type: boolean
       source:
         description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
         required: true
@@ -252,6 +257,9 @@ jobs:
 
           WITH_NTFS="${{ github.event.inputs.with_ntfs }}"
           if [ -z "$WITH_NTFS" ]; then WITH_NTFS="false"; fi
+
+          WITH_MAOFAN="${{ github.event.inputs.with_maofan }}"
+          if [ -z "$WITH_MAOFAN" ]; then WITH_MAOFAN="false"; fi
 
           # USB 需要 DTS 启用 &ehci / &ohci。
           # k2-16m 与 k2-32m 都是同一块改装主板，DTS 均已启用 USB；
@@ -431,6 +439,7 @@ jobs:
           echo "with_usb=$WITH_USB" >> "$GITHUB_OUTPUT"
           echo "with_exfat=$WITH_EXFAT" >> "$GITHUB_OUTPUT"
           echo "with_ntfs=$WITH_NTFS" >> "$GITHUB_OUTPUT"
+          echo "with_maofan=$WITH_MAOFAN" >> "$GITHUB_OUTPUT"
 
           echo "Device        : $DEVICE"
           echo "Config hash   : $CFG_HASH"
@@ -602,6 +611,34 @@ jobs:
             ls -d package/feeds/*/xray-core 2>/dev/null || echo "无 xray-core 目录"
           fi
 
+      - name: Add MaoFan theme
+        if: steps.params.outputs.with_maofan == 'true'
+        run: |
+          cd openwrt
+          # MaoFan 不在任何公开 feed 里，只能从上游仓库取源码放进 package 树。
+          # 四个包：maofan-data(ucode 采集器) / maofan-stun(纯 C STUN 工具) /
+          #        luci-theme-maofan(主题) / luci-app-maofan(仪表盘)
+          # maofan-stun 用 $(TARGET_CC) 交叉编译，不需要额外工具链。
+          echo "=== 获取 MaoFan 主题源码 ==="
+          MIRROR_PREFIX="https://ghfast.top/"
+          REPO_URL="${MIRROR_PREFIX}https://github.com/huladabang/luci-theme-maofan.git"
+          if ! git clone --depth=1 "$REPO_URL" /tmp/maofan 2>/dev/null; then
+            echo "镜像失败，回退 GitHub 直连"
+            git clone --depth=1 https://github.com/huladabang/luci-theme-maofan.git /tmp/maofan
+          fi
+
+          echo "=== 版本 ==="
+          grep -m1 "^PKG_VERSION" /tmp/maofan/packages/luci-theme-maofan/Makefile
+          git -C /tmp/maofan log -1 --format='commit %h %ad' --date=short
+
+          # 放进 package/maofan/，与 README 的手动集成方式一致
+          mkdir -p package/maofan
+          cp -r /tmp/maofan/packages/* package/maofan/
+          rm -rf package/maofan/.git
+
+          echo "=== 已注入的包 ==="
+          ls package/maofan/
+
       - name: Load build config
         run: |
           cd openwrt
@@ -667,7 +704,7 @@ jobs:
 
           # 可选组件（逐项独立开关）
           echo "=== 可选组件 ==="
-          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp; do
+          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp maofan; do
             FLAG="with_${item}"
             VAL="${{ steps.params.outputs.with_ttyd }}"
             case "$item" in
@@ -678,6 +715,7 @@ jobs:
               upnp)         VAL="${{ steps.params.outputs.with_upnp }}" ;;
               filebrowser)  VAL="${{ steps.params.outputs.with_filebrowser }}" ;;
               ftp)          VAL="${{ steps.params.outputs.with_ftp }}" ;;
+              maofan)       VAL="${{ steps.params.outputs.with_maofan }}" ;;
             esac
             if [ "$VAL" = "true" ]; then
               python3 ../scripts/configure_tools.py "$item" enable
@@ -799,7 +837,8 @@ jobs:
 
           echo "=== 小工具 / 附加 ==="
           for p in luci-app-ttyd luci-app-wol luci-app-wifischedule \
-                   luci-app-advanced-reboot luci-app-upnp luci-app-filebrowser; do
+                   luci-app-advanced-reboot luci-app-upnp luci-app-filebrowser \
+                   luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
             if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
               echo "  $p = ON"
             fi

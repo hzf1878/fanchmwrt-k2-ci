@@ -63,6 +63,15 @@ ITEMS = {
         'pkgs': ['vsftpd'],
         'off': [],
     },
+    'maofan': {
+        'desc': 'MaoFan 猫点饭主题 + 仪表盘',
+        # 源码由 build.yml 的 "Add MaoFan theme" 步骤注入到 package/maofan/，
+        # 四个包缺一不可：data 是采集器，stun 是 NAT 探测，theme 是界面，
+        # app 是仪表盘。ucode 系依赖在 25.12 固件里已默认包含。
+        'luci': ['luci-theme-maofan', 'luci-app-maofan'],
+        'pkgs': ['maofan-data', 'maofan-stun'],
+        'off': [],
+    },
 }
 
 # 兼容旧参数名
