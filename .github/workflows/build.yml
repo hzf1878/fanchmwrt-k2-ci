@@ -109,11 +109,21 @@ on:
         required: true
         default: false
         type: boolean
-      tcp_cc:
-        description: 'TCP 拥塞控制算法（可多选，逗号分隔）。none=不装；bbr=BBR(含fq调度)；hybla=高延迟链路；scalable=高带宽大窗口。注意：只影响路由器自身发起的连接，不影响转发流量'
-        required: false
-        default: 'none'
-        type: string
+      with_bbr:
+        description: 'BBR 拥塞控制（kmod-tcp-bbr + kmod-sched，约 60KB，抗丢包）'
+        required: true
+        default: false
+        type: boolean
+      with_hybla:
+        description: 'Hybla 拥塞控制（kmod-tcp-hybla，约 30KB，高延迟/卫星链路优化）'
+        required: true
+        default: false
+        type: boolean
+      with_scalable:
+        description: 'Scalable 拥塞控制（kmod-tcp-scalable，约 30KB，高带宽大窗口优化）'
+        required: true
+        default: false
+        type: boolean
       source:
         description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
         required: true
@@ -266,30 +276,14 @@ jobs:
           WITH_MAOFAN="${{ github.event.inputs.with_maofan }}"
           if [ -z "$WITH_MAOFAN" ]; then WITH_MAOFAN="false"; fi
 
-          # TCP 拥塞控制：逗号分隔的多选，none 表示不装任何算法
-          TCP_CC="${{ github.event.inputs.tcp_cc }}"
-          if [ -z "$TCP_CC" ]; then TCP_CC="none"; fi
-          # 归一化：去掉空格、转小写
-          TCP_CC=$(echo "$TCP_CC" | tr -d " " | tr "A-Z" "a-z")
-          # 校验取值，非法项直接报错，避免静默忽略
-          TCP_CC_VALID="none bbr hybla scalable"
-          TCP_CC_OK=""
-          OLDIFS="$IFS"; IFS=","
-          for item in $TCP_CC; do
-            [ -z "$item" ] && continue
-            case " $TCP_CC_VALID " in
-              *" $item "*) TCP_CC_OK="${TCP_CC_OK:+$TCP_CC_OK,}$item" ;;
-              *) echo "::error title=tcp_cc 取值非法::不支持 \"$item\"，可选: $TCP_CC_VALID"; exit 1 ;;
-            esac
-          done
-          IFS="$OLDIFS"
-          if [ -z "$TCP_CC_OK" ]; then TCP_CC_OK="none"; fi
-          # none 与具体算法互斥：出现 none 时清空其余
-          case ",$TCP_CC_OK," in
-            *,none,*) TCP_CC_OK="none" ;;
-          esac
-          TCP_CC="$TCP_CC_OK"
-          echo "tcp_cc = $TCP_CC"
+          # TCP 拥塞控制：三个独立勾选框，可任意组合
+          WITH_BBR="${{ github.event.inputs.with_bbr }}"
+          if [ -z "$WITH_BBR" ]; then WITH_BBR="false"; fi
+          WITH_HYBLA="${{ github.event.inputs.with_hybla }}"
+          if [ -z "$WITH_HYBLA" ]; then WITH_HYBLA="false"; fi
+          WITH_SCALABLE="${{ github.event.inputs.with_scalable }}"
+          if [ -z "$WITH_SCALABLE" ]; then WITH_SCALABLE="false"; fi
+          echo "tcp_cc: bbr=$WITH_BBR hybla=$WITH_HYBLA scalable=$WITH_SCALABLE"
 
           # USB 需要 DTS 启用 &ehci / &ohci。
           # k2-16m 与 k2-32m 都是同一块改装主板，DTS 均已启用 USB；
@@ -470,7 +464,9 @@ jobs:
           echo "with_exfat=$WITH_EXFAT" >> "$GITHUB_OUTPUT"
           echo "with_ntfs=$WITH_NTFS" >> "$GITHUB_OUTPUT"
           echo "with_maofan=$WITH_MAOFAN" >> "$GITHUB_OUTPUT"
-          echo "tcp_cc=$TCP_CC" >> "$GITHUB_OUTPUT"
+          echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
+          echo "with_hybla=$WITH_HYBLA" >> "$GITHUB_OUTPUT"
+          echo "with_scalable=$WITH_SCALABLE" >> "$GITHUB_OUTPUT"
 
           echo "Device        : $DEVICE"
           echo "Config hash   : $CFG_HASH"
@@ -758,13 +754,14 @@ jobs:
           # ---- TCP 拥塞控制算法（多选，逗号分隔）----
           # TCP_CC 已在 Resolve build parameters 归一化并校验过；
           # none 时三项全部关闭，保证 config 状态明确。
-          echo "=== TCP 拥塞控制算法: ${{ steps.params.outputs.tcp_cc }} ==="
+          echo "=== TCP 拥塞控制算法（三个独立勾选框）==="
           for cc in bbr hybla scalable; do
-            case ",${{ steps.params.outputs.tcp_cc }}," in
-              *",$cc,"*) ON=true ;;
-              *)         ON=false ;;
+            case "$cc" in
+              bbr)      VAL="${{ steps.params.outputs.with_bbr }}" ;;
+              hybla)    VAL="${{ steps.params.outputs.with_hybla }}" ;;
+              scalable) VAL="${{ steps.params.outputs.with_scalable }}" ;;
             esac
-            if [ "$ON" = "true" ]; then
+            if [ "$VAL" = "true" ]; then
               python3 ../scripts/configure_tools.py "$cc" enable
             else
               python3 ../scripts/configure_tools.py "$cc" disable
