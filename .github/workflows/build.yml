@@ -109,6 +109,11 @@ on:
         required: true
         default: false
         type: boolean
+      with_bbr:
+        description: 'BBR 拥塞控制（kmod-tcp-bbr + kmod-sched，约 60KB）。只影响路由器自身发起的连接，不影响转发流量'
+        required: true
+        default: false
+        type: boolean
       source:
         description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
         required: true
@@ -260,6 +265,9 @@ jobs:
 
           WITH_MAOFAN="${{ github.event.inputs.with_maofan }}"
           if [ -z "$WITH_MAOFAN" ]; then WITH_MAOFAN="false"; fi
+
+          WITH_BBR="${{ github.event.inputs.with_bbr }}"
+          if [ -z "$WITH_BBR" ]; then WITH_BBR="false"; fi
 
           # USB 需要 DTS 启用 &ehci / &ohci。
           # k2-16m 与 k2-32m 都是同一块改装主板，DTS 均已启用 USB；
@@ -440,6 +448,7 @@ jobs:
           echo "with_exfat=$WITH_EXFAT" >> "$GITHUB_OUTPUT"
           echo "with_ntfs=$WITH_NTFS" >> "$GITHUB_OUTPUT"
           echo "with_maofan=$WITH_MAOFAN" >> "$GITHUB_OUTPUT"
+          echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
 
           echo "Device        : $DEVICE"
           echo "Config hash   : $CFG_HASH"
@@ -704,7 +713,7 @@ jobs:
 
           # 可选组件（逐项独立开关）
           echo "=== 可选组件 ==="
-          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp maofan; do
+          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp bbr maofan; do
             FLAG="with_${item}"
             VAL="${{ steps.params.outputs.with_ttyd }}"
             case "$item" in
@@ -715,6 +724,7 @@ jobs:
               upnp)         VAL="${{ steps.params.outputs.with_upnp }}" ;;
               filebrowser)  VAL="${{ steps.params.outputs.with_filebrowser }}" ;;
               ftp)          VAL="${{ steps.params.outputs.with_ftp }}" ;;
+              bbr)          VAL="${{ steps.params.outputs.with_bbr }}" ;;
               maofan)       VAL="${{ steps.params.outputs.with_maofan }}" ;;
             esac
             if [ "$VAL" = "true" ]; then
@@ -839,6 +849,13 @@ jobs:
           for p in luci-app-ttyd luci-app-wol luci-app-wifischedule \
                    luci-app-advanced-reboot luci-app-upnp luci-app-filebrowser \
                    luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
+              echo "  $p = ON"
+            fi
+          done
+
+          echo "=== BBR ==="
+          for p in kmod-tcp-bbr kmod-sched; do
             if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
               echo "  $p = ON"
             fi

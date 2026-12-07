@@ -63,6 +63,16 @@ ITEMS = {
         'pkgs': ['vsftpd'],
         'off': [],
     },
+    'bbr': {
+        'desc': 'BBR 拥塞控制',
+        # kmod-tcp-bbr 提供 tcp_bbr.ko，并自带 /etc/sysctl.d/12-tcp-bbr.conf
+        # 把 net.ipv4.tcp_congestion_control 切成 bbr。
+        # kmod-sched 提供 CONFIG_NET_SCH_FQ（fq 队列），BBR 靠它做 pacing；
+        # 6.12 内核虽内置 pacing 兜底，但装上 fq 才是官方推荐配置。
+        'luci': [],
+        'pkgs': ['kmod-tcp-bbr', 'kmod-sched'],
+        'off': [],
+    },
     'maofan': {
         'desc': 'MaoFan 猫点饭主题 + 仪表盘',
         # 源码由 build.yml 的 "Add MaoFan theme" 步骤注入到 package/maofan/，
