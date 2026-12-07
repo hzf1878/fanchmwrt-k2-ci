@@ -63,6 +63,13 @@ ITEMS = {
         'pkgs': ['vsftpd'],
         'off': [],
     },
+    # ---- TCP 拥塞控制算法（按需组合，可多选）----
+    # 注意：拥塞控制只作用于路由器自己发起的 TCP 连接（apk 更新、订阅拉取、
+    # NTP、挂 U 盘跑下载等）。手机/电脑经 K2 转发的流量不受影响 —— 那些连接
+    # 的窗口与拥塞判断在两端设备上完成。所以这些算法对日常上网速度没有作用。
+    #
+    # CONFIG_TCP_CONG_ADVANCED 在 immortalwrt generic config 里本来就是 y，
+    # 这里只需要按需打开具体算法的 Kconfig。
     'bbr': {
         'desc': 'BBR 拥塞控制',
         # kmod-tcp-bbr 提供 tcp_bbr.ko，并自带 /etc/sysctl.d/12-tcp-bbr.conf
@@ -71,6 +78,18 @@ ITEMS = {
         # 6.12 内核虽内置 pacing 兜底，但装上 fq 才是官方推荐配置。
         'luci': [],
         'pkgs': ['kmod-tcp-bbr', 'kmod-sched'],
+        'off': [],
+    },
+    'hybla': {
+        'desc': 'Hybla 拥塞控制（高延迟/卫星链路优化）',
+        'luci': [],
+        'pkgs': ['kmod-tcp-hybla'],
+        'off': [],
+    },
+    'scalable': {
+        'desc': 'Scalable 拥塞控制（高带宽大窗口优化）',
+        'luci': [],
+        'pkgs': ['kmod-tcp-scalable'],
         'off': [],
     },
     'maofan': {
