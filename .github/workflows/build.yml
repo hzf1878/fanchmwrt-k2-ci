@@ -109,6 +109,11 @@ on:
         required: true
         default: false
         type: boolean
+      with_istore:
+        description: 'iStore 应用商店（LuCI 里的软件中心，约 300KB。编入固件，不是加软件源）'
+        required: true
+        default: false
+        type: boolean
       with_bbr:
         description: 'BBR 拥塞控制（kmod-tcp-bbr + kmod-sched，约 60KB，抗丢包）'
         required: true
@@ -275,6 +280,9 @@ jobs:
 
           WITH_MAOFAN="${{ github.event.inputs.with_maofan }}"
           if [ -z "$WITH_MAOFAN" ]; then WITH_MAOFAN="false"; fi
+
+          WITH_ISTORE="${{ github.event.inputs.with_istore }}"
+          if [ -z "$WITH_ISTORE" ]; then WITH_ISTORE="false"; fi
 
           # TCP 拥塞控制：三个独立勾选框，可任意组合
           WITH_BBR="${{ github.event.inputs.with_bbr }}"
@@ -464,6 +472,7 @@ jobs:
           echo "with_exfat=$WITH_EXFAT" >> "$GITHUB_OUTPUT"
           echo "with_ntfs=$WITH_NTFS" >> "$GITHUB_OUTPUT"
           echo "with_maofan=$WITH_MAOFAN" >> "$GITHUB_OUTPUT"
+          echo "with_istore=$WITH_ISTORE" >> "$GITHUB_OUTPUT"
           echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
           echo "with_hybla=$WITH_HYBLA" >> "$GITHUB_OUTPUT"
           echo "with_scalable=$WITH_SCALABLE" >> "$GITHUB_OUTPUT"
@@ -666,6 +675,34 @@ jobs:
           echo "=== 已注入的包 ==="
           ls package/maofan/
 
+      - name: Add iStore
+        if: steps.params.outputs.with_istore == 'true'
+        run: |
+          cd openwrt
+          # iStore 是标准 OpenWrt 包，但不在 immortalwrt 的任何 feed 里，
+          # 需要从上游仓库取源码注入 package 树。
+          # 注意：这里编的是「应用商店本身」，不是把 iStoreOS 的软件源
+          # 加进 /etc/apk/repositories.d。那个源只提供 opkg 格式
+          # （Packages.gz + .ipk），25.12 的 apk 根本读不了，加了会报错。
+          # 商店装进固件后，它自己内部管理 .ipk 下载与安装，不依赖 apk 索引。
+          echo "=== 获取 iStore 源码 ==="
+          MIRROR_PREFIX="https://ghfast.top/"
+          if ! git clone --depth=1 "${MIRROR_PREFIX}https://github.com/istoreos/istore.git" /tmp/istore 2>/dev/null; then
+            echo "镜像失败，回退 GitHub 直连"
+            git clone --depth=1 https://github.com/istoreos/istore.git /tmp/istore
+          fi
+
+          echo "=== 版本 ==="
+          grep -m1 "^PKG_VERSION" /tmp/istore/luci/luci-app-store/Makefile
+          git -C /tmp/istore log -1 --format='commit %h %ad' --date=short
+
+          mkdir -p package/istore
+          cp -r /tmp/istore/luci/* package/istore/
+          rm -rf package/istore/.git
+
+          echo "=== 已注入的包 ==="
+          ls package/istore/
+
       - name: Load build config
         run: |
           cd openwrt
@@ -731,7 +768,7 @@ jobs:
 
           # 可选组件（逐项独立开关）
           echo "=== 可选组件 ==="
-          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp maofan; do
+          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp maofan istore; do
             FLAG="with_${item}"
             VAL="${{ steps.params.outputs.with_ttyd }}"
             case "$item" in
@@ -743,6 +780,7 @@ jobs:
               filebrowser)  VAL="${{ steps.params.outputs.with_filebrowser }}" ;;
               ftp)          VAL="${{ steps.params.outputs.with_ftp }}" ;;
               maofan)       VAL="${{ steps.params.outputs.with_maofan }}" ;;
+              istore)       VAL="${{ steps.params.outputs.with_istore }}" ;;
             esac
             if [ "$VAL" = "true" ]; then
               python3 ../scripts/configure_tools.py "$item" enable
@@ -882,7 +920,8 @@ jobs:
           echo "=== 小工具 / 附加 ==="
           for p in luci-app-ttyd luci-app-wol luci-app-wifischedule \
                    luci-app-advanced-reboot luci-app-upnp luci-app-filebrowser \
-                   luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+                   luci-theme-maofan luci-app-maofan maofan-data maofan-stun \
+                   luci-app-store luci-lib-taskd luci-lib-xterm taskd; do
             if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
               echo "  $p = ON"
             fi

@@ -92,6 +92,21 @@ ITEMS = {
         'pkgs': ['kmod-tcp-scalable'],
         'off': [],
     },
+    'istore': {
+        'desc': 'iStore 应用商店',
+        # 源码由 build.yml 的 "Add iStore" 步骤注入到 package/istore/。
+        # 四个组件互相依赖：
+        #   luci-app-store  界面，依赖 luci-lib-taskd
+        #   luci-lib-taskd  任务队列库，依赖 luci-lib-xterm + taskd
+        #   luci-lib-xterm  终端组件
+        #   taskd           后台执行守护进程，依赖 procd/script-utils/
+        #                   coreutils/coreutils-stty
+        # 只装 luci-app-store 不够，依赖包由构建系统自动拉，但这里显式列出
+        # 四个，确保核对列表能看到完整状态。
+        'luci': ['luci-app-store', 'luci-lib-taskd', 'luci-lib-xterm'],
+        'pkgs': ['taskd'],
+        'off': [],
+    },
     'maofan': {
         'desc': 'MaoFan 猫点饭主题 + 仪表盘',
         # 源码由 build.yml 的 "Add MaoFan theme" 步骤注入到 package/maofan/，
