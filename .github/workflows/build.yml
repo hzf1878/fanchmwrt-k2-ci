@@ -703,6 +703,53 @@ jobs:
           echo "=== 已注入的包 ==="
           ls package/istore/
 
+          # ---- 预先下载 luci-app-store 的外部源码 ----
+          # luci-app-store 是唯一需要下载外部源码的包（istore-ui 前端 tar.gz），
+          # 其余三个 taskd / luci-lib-taskd / luci-lib-xterm 都是纯脚本。
+          # 如果这一步的源码下载不到，构建系统会静默跳过整个包而不报错，
+          # 结果就是固件里只有三个依赖、没有商店本体（run #76 就是这样）。
+          # 更糟的是 Download package sources 里有
+          #   find dl -maxdepth 1 -type f -size 0 -exec rm -f {}
+          # 会把下载失败留下的 0 字节残骸删掉，连痕迹都不留。
+          # 所以这里主动下载、校验 sha256，失败直接让构建红掉。
+          STORE_MK=package/istore/luci-app-store/Makefile
+          UI_VER=$(sed -n 's/^ISTORE_UI_VERSION:=\(.*\)$/\1/p' "$STORE_MK" | head -1)
+          UI_REL=$(sed -n 's/^ISTORE_UI_RELEASE:=\(.*\)$/\1/p' "$STORE_MK" | head -1)
+          UI_HASH=$(sed -n 's/^PKG_HASH:=\(.*\)$/\1/p' "$STORE_MK" | head -1)
+          UI_FILE="istore-ui-v${UI_VER}-${UI_REL}.tar.gz"
+          UI_URL="https://github.com/linkease/istore-ui/archive/refs/tags/v${UI_VER}-${UI_REL}.tar.gz"
+
+          echo "=== 预下载 $UI_FILE ==="
+          echo "  期望 sha256: $UI_HASH"
+          mkdir -p dl
+          if [ ! -s "dl/$UI_FILE" ]; then
+            for prefix in "${MIRROR_PREFIX}" ""; do
+              echo "  尝试 ${prefix:-GitHub 直连}"
+              if curl -fsSL --retry 3 --retry-delay 5 -m 300 \
+                   -o "dl/$UI_FILE.part" "${prefix}${UI_URL}"; then
+                mv "dl/$UI_FILE.part" "dl/$UI_FILE"
+                break
+              fi
+              rm -f "dl/$UI_FILE.part"
+            done
+          else
+            echo "  dl/$UI_FILE 已存在（缓存命中）"
+          fi
+
+          if [ ! -s "dl/$UI_FILE" ]; then
+            echo "::error title=iStore 源码下载失败::$UI_FILE 无法下载，构建会静默跳过 luci-app-store。请重试或检查网络。"
+            exit 1
+          fi
+
+          ACTUAL=$(sha256sum "dl/$UI_FILE" | cut -d" " -f1)
+          echo "  实际 sha256: $ACTUAL"
+          if [ "$ACTUAL" != "$UI_HASH" ]; then
+            echo "::error title=iStore 源码哈希不匹配::$UI_FILE 校验失败（期望 $UI_HASH，实际 $ACTUAL），文件可能被截断或被篡改。"
+            rm -f "dl/$UI_FILE"
+            exit 1
+          fi
+          echo "  sha256 校验通过 ✓"
+
       - name: Load build config
         run: |
           cd openwrt
