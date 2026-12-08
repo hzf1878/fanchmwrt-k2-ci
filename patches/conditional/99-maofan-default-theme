@@ -1,0 +1,20 @@
+#!/bin/sh
+# 编译时由 with_maofan=true 触发，把默认主题预设成 MaoFan。
+#
+# 背景：MaoFan 包自带的 /etc/uci-defaults/30-luci-theme-maofan 只做「注册」：
+#
+#     uci -q set luci.themes.Maofan=/luci-static/maofan
+#     uci commit luci
+#     # Installation registers the theme. Activation is explicit,
+#     # preserving the current choice.
+#     exit 0
+#
+# 作者的设计是「装好但不抢你当前的选择」，所以刷完机主题仍是 bootstrap，
+# 需要在 LuCI 里手动切换。既然是我们主动把主题编进固件，就该默认用它。
+#
+# 命名用 99 前缀，保证排在 30-luci-theme-maofan 之后执行（uci-defaults 按
+# 文件名顺序跑），否则 Maofan 还没注册就设置 mediaurlbase 会指向不存在的主题。
+uci -q set luci.main.mediaurlbase='/luci-static/maofan'
+uci -q set luci.themes.Maofan='/luci-static/maofan'
+uci commit luci
+exit 0

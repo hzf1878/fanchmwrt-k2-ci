@@ -675,6 +675,20 @@ jobs:
           echo "=== 已注入的包 ==="
           ls package/maofan/
 
+          # ---- 预设默认主题为 MaoFan ----
+          # MaoFan 自带的 uci-defaults/30-luci-theme-maofan 只「注册」主题，
+          # 注释写明 activation is explicit —— 刷机后仍是 bootstrap，得手动切。
+          # 既然是我们主动编进固件的，默认就该用它，所以额外放一个 99 前缀的
+          # uci-defaults（排在 30 之后执行，那时 Maofan 已注册）。
+          # 脚本放在 patches/conditional/ 而不是 files/，
+          # 因为 files/ 是无条件覆盖进 rootfs 的。
+          echo "=== 预设默认主题 ==="
+          install -d files/etc/uci-defaults
+          cp ../patches/conditional/99-maofan-default-theme files/etc/uci-defaults/
+          chmod 755 files/etc/uci-defaults/99-maofan-default-theme
+          echo "  已放置 uci-defaults/99-maofan-default-theme"
+          cat files/etc/uci-defaults/99-maofan-default-theme | grep -vE "^#|^$"
+
       - name: Add iStore
         if: steps.params.outputs.with_istore == 'true'
         run: |
