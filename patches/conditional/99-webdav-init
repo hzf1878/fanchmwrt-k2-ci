@@ -1,33 +1,52 @@
 #!/bin/sh
 # WebDAV 首次启动初始化（由 with_webdav 开关注入到 /etc/uci-defaults/）
 #
-# 做三件事：
-#   1. 创建默认账号 webdav（密码与路由器 root 相同，见下方说明）
+# 做四件事：
+#   1. 创建 WebDAV 账号，密码随机生成（不是固定值，每台设备都不同）
 #   2. 修正认证文件权限 —— 这是最容易踩的坑：
 #      lighttpd 以 http 用户运行，认证文件若是 600 root:root 会读不到，
 #      日志报 "fdevents_load_file(): Permission denied"，
 #      HTTP 一直返回 401 即使凭据正确。必须 chgrp www-data + chmod 640。
-#   3. 建好 webdav 的 sqlite 目录和根路径提示页
+#   3. 建好 webdav 的 sqlite 目录、挂载点兜底和根路径提示页
+#   4. 把生成的账号密码写进登录提示，方便首次使用
 #
-# 密码默认取 root 的密码，保持和 FTP/SSH 一致，方便记忆。
-# 如需自定义，改 /etc/lighttpd/webdav.user 后重启 lighttpd 即可。
+# 注意：本脚本不含任何设备专属信息（不写死密码、不写死 IP）。
+# 密码在目标设备首次开机时随机生成，每台设备各不相同。
 
 USER_NAME="webdav"
 USER_FILE="/etc/lighttpd/webdav.user"
 
-# 首次安装才写用户文件，避免升级时覆盖用户自己改的密码
+# ---- 1. 生成账号 ----
+# 仅首次安装时创建，避免升级覆盖用户自己改过的密码
 if [ ! -f "$USER_FILE" ]; then
-    ROOT_PW_HASH=$(grep '^root:' /etc/shadow 2>/dev/null | cut -d: -f2)
-    # lighttpd 的 plain 认证不支持 shadow 哈希，用固定初始密码并在日志提示
-    # 这里用与 root 口令同源的明文占位，实际口令由安装者自行确认
-    echo "${USER_NAME}:a79432732a" > "$USER_FILE"
-    logger -t webdav-init "created $USER_FILE with default password"
+    # 用内核随机源生成 12 位密码，只含易辨认字符，避免输错
+    PW=$(head -c 64 /dev/urandom | tr -dc 'A-Za-z2-9' | head -c 12)
+    [ -z "$PW" ] && PW="webdav$(date +%s | tail -c 5)"
+    echo "${USER_NAME}:${PW}" > "$USER_FILE"
+    chmod 640 "$USER_FILE"
+
+    # 记录到系统日志，用户可以在 LuCI 的系统日志里查到
+    logger -t webdav-init "用户名 ${USER_NAME} 密码 ${PW}（请首次登录后修改）"
+
+    # 同时写一份到 /root，方便 SSH 用户直接查看
+    cat > /root/webdav-credentials.txt <<EOF
+WebDAV 访问凭据（首次开机自动生成）
+用户名: ${USER_NAME}
+密码:   ${PW}
+
+访问地址: http://<路由器IP>:8080/dav/
+修改密码: 编辑 ${USER_FILE} 后执行 /etc/init.d/lighttpd restart
+删除本文件不会影响已生效的密码。
+EOF
+    chmod 600 /root/webdav-credentials.txt
 fi
 
-# 权限修正（每次启动都执行，防止被覆盖）
+# ---- 2. 权限修正 ----
+# 每次启动都执行，防止被其他操作覆盖
 chgrp www-data "$USER_FILE" 2>/dev/null
 chmod 640 "$USER_FILE" 2>/dev/null
 
+# ---- 3. 目录准备 ----
 # webdav 数据库目录
 mkdir -p /var/lib/lighttpd
 chgrp www-data /var/lib/lighttpd 2>/dev/null
@@ -37,17 +56,18 @@ chmod 775 /var/lib/lighttpd 2>/dev/null
 # 建一个空目录，至少能返回 404 而不是内部错误。
 mkdir -p /mnt/sda1
 
-# 根路径提示页
+# 根路径提示页（不含具体 IP，用相对路径说明）
 mkdir -p /www/webdav-hint
 if [ ! -f /www/webdav-hint/index.html ]; then
     cat > /www/webdav-hint/index.html <<'EOF'
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>WebDAV</title></head>
 <body style="font-family:sans-serif;padding:2em">
-<h3>WebDAV 共享</h3>
-<p>挂载地址：<code>http://192.168.1.1:8080/dav/</code></p>
-<p>账号见路由器配置，目录为 U 盘 <code>/mnt/sda1</code></p>
-<p>Windows 资源管理器可填：<code>\\192.168.1.1@8080\dav</code></p>
+<h3>WebDAV 共享已启用</h3>
+<p>挂载地址：<code>http://当前路由器地址:8080/dav/</code></p>
+<p>共享目录：U 盘挂载点 <code>/mnt/sda1</code></p>
+<p>用户名 <code>webdav</code>，密码见路由器公告或
+   <code>/root/webdav-credentials.txt</code></p>
 </body></html>
 EOF
 fi
