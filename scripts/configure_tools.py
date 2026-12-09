@@ -108,19 +108,21 @@ ITEMS = {
         'pkgs': ['kmod-tcp-scalable'],
         'off': [],
     },
-    'istore': {
-        'desc': 'iStore 应用商店',
-        # 源码由 build.yml 的 "Add iStore" 步骤注入到 package/istore/。
-        # 四个组件互相依赖：
-        #   luci-app-store  界面，依赖 luci-lib-taskd
-        #   luci-lib-taskd  任务队列库，依赖 luci-lib-xterm + taskd
-        #   luci-lib-xterm  终端组件
-        #   taskd           后台执行守护进程，依赖 procd/script-utils/
-        #                   coreutils/coreutils-stty
-        # 只装 luci-app-store 不够，依赖包由构建系统自动拉，但这里显式列出
-        # 四个，确保核对列表能看到完整状态。
-        'luci': ['luci-app-store', 'luci-lib-taskd', 'luci-lib-xterm'],
-        'pkgs': ['taskd'],
+    'webdav': {
+        'desc': 'WebDAV 共享（lighttpd）',
+        # lighttpd 的 WebDAV 方案，把 U 盘/指定目录挂成 WebDAV 共享。
+        # 四个包缺一不可：
+        #   lighttpd             主程序（mod_alias / mod_setenv 等编在里面）
+        #   lighttpd-mod-webdav   mod_webdav.so，WebDAV 协议实现
+        #   lighttpd-mod-authn_file 明文用户文件认证
+        #   lighttpd-mod-alias   提供 conf.d/30-alias.conf（模块本体在 lighttpd 内）
+        # 实测(config.d 选 8080 端口避开 uhttpd 的 80)：
+        # PROPFIND 207 / PUT 201 / GET 200 / DELETE 204 全部通过。
+        # 注意：认证文件必须 chgrp www-data + chmod 640，
+        # lighttpd 以 http 用户运行，600 root:root 会读不到导致 401。
+        'luci': [],
+        'pkgs': ['lighttpd', 'lighttpd-mod-webdav',
+                 'lighttpd-mod-authn_file', 'lighttpd-mod-alias'],
         'off': [],
     },
     'maofan': {
