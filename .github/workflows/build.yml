@@ -714,6 +714,21 @@ jobs:
           cp -r /tmp/istore/luci/* package/istore/
           rm -rf package/istore/.git
 
+          # ---- 修补上游依赖 ----
+          # luci-app-store 声明了 +mount-utils，但这个包在 immortalwrt
+          # openwrt-25.12 的 packages feed 里已经不存在了（旧版由 base 提供，
+          # 现在 mount 功能并进 fstools/block-mount）。
+          # 依赖不可满足时，make defconfig 会把整个包静默丢弃 ——
+          # 不报错、不告警，最终 manifest 里就没有 luci-app-store，
+          # 但它的三个依赖 taskd / luci-lib-taskd / luci-lib-xterm 照常编入。
+          # run #76 和 #77 都是这样丢的。
+          STORE_DEP=package/istore/luci-app-store/Makefile
+          if grep -q "mount-utils" "$STORE_DEP"; then
+            sed -i "s/ +mount-utils//g" "$STORE_DEP"
+            echo "=== 已移除不存在的依赖 mount-utils ==="
+            grep -m1 "^LUCI_DEPENDS" "$STORE_DEP"
+          fi
+
           echo "=== 已注入的包 ==="
           ls package/istore/
 
