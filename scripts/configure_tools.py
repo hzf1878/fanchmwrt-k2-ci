@@ -70,6 +70,18 @@ ITEMS = {
     #
     # CONFIG_TCP_CONG_ADVANCED 在 immortalwrt generic config 里本来就是 y，
     # 这里只需要按需打开具体算法的 Kconfig。
+    'loop': {
+        'desc': 'Loop 设备支持',
+        # kmod-loop 提供 loop.ko，让普通文件可以挂成块设备（losetup / mount -o loop）。
+        # 上游 generic config 里 CONFIG_BLK_DEV_LOOP 是 not set，所以默认固件没有。
+        # 典型用途：在 U 盘上放一个 ext4 镜像当安装目录，跑那些塞不进 flash
+        # 的大体积程序（如 openlist 142MiB）。exFAT 本身不支持符号链接和
+        # 权限位，apk 装不进去，必须走这个方式。
+        # 注意：还需要 losetup 命令，由 busybox 提供，默认已编入。
+        'luci': [],
+        'pkgs': ['kmod-loop'],
+        'off': [],
+    },
     'bbr': {
         'desc': 'BBR 拥塞控制',
         # kmod-tcp-bbr 提供 tcp_bbr.ko，并自带 /etc/sysctl.d/12-tcp-bbr.conf

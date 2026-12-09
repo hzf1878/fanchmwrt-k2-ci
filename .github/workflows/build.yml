@@ -104,6 +104,11 @@ on:
         required: true
         default: false
         type: boolean
+      with_loop:
+        description: 'Loop 设备支持（kmod-loop，约 20KB）。用于把镜像文件挂载成块设备，装 exFAT 上跑大体积程序'
+        required: true
+        default: false
+        type: boolean
       with_maofan:
         description: 'MaoFan 猫点饭主题（现代极简 UI + 家庭网络仪表盘，约 0.5MB。含 maofan-data / maofan-stun / luci-theme-maofan / luci-app-maofan）'
         required: true
@@ -277,6 +282,9 @@ jobs:
 
           WITH_NTFS="${{ github.event.inputs.with_ntfs }}"
           if [ -z "$WITH_NTFS" ]; then WITH_NTFS="false"; fi
+
+          WITH_LOOP="${{ github.event.inputs.with_loop }}"
+          if [ -z "$WITH_LOOP" ]; then WITH_LOOP="false"; fi
 
           WITH_MAOFAN="${{ github.event.inputs.with_maofan }}"
           if [ -z "$WITH_MAOFAN" ]; then WITH_MAOFAN="false"; fi
@@ -471,6 +479,7 @@ jobs:
           echo "with_usb=$WITH_USB" >> "$GITHUB_OUTPUT"
           echo "with_exfat=$WITH_EXFAT" >> "$GITHUB_OUTPUT"
           echo "with_ntfs=$WITH_NTFS" >> "$GITHUB_OUTPUT"
+          echo "with_loop=$WITH_LOOP" >> "$GITHUB_OUTPUT"
           echo "with_maofan=$WITH_MAOFAN" >> "$GITHUB_OUTPUT"
           echo "with_istore=$WITH_ISTORE" >> "$GITHUB_OUTPUT"
           echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
@@ -844,7 +853,7 @@ jobs:
 
           # 可选组件（逐项独立开关）
           echo "=== 可选组件 ==="
-          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp maofan istore; do
+          for item in ttyd wol wifischedule advreboot upnp filebrowser ftp loop maofan istore; do
             FLAG="with_${item}"
             VAL="${{ steps.params.outputs.with_ttyd }}"
             case "$item" in
@@ -855,6 +864,7 @@ jobs:
               upnp)         VAL="${{ steps.params.outputs.with_upnp }}" ;;
               filebrowser)  VAL="${{ steps.params.outputs.with_filebrowser }}" ;;
               ftp)          VAL="${{ steps.params.outputs.with_ftp }}" ;;
+              loop)         VAL="${{ steps.params.outputs.with_loop }}" ;;
               maofan)       VAL="${{ steps.params.outputs.with_maofan }}" ;;
               istore)       VAL="${{ steps.params.outputs.with_istore }}" ;;
             esac
@@ -1002,6 +1012,11 @@ jobs:
               echo "  $p = ON"
             fi
           done
+
+          echo "=== Loop 设备 ==="
+          if grep -qE "^CONFIG_PACKAGE_kmod-loop=y" .config; then
+            echo "  kmod-loop = ON"
+          fi
 
           echo "=== TCP 拥塞控制 ==="
           for p in kmod-tcp-bbr kmod-sched kmod-tcp-hybla kmod-tcp-scalable; do
