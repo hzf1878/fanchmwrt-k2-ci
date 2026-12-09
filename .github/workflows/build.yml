@@ -1014,9 +1014,11 @@ jobs:
           done
 
           echo "=== Loop 设备 ==="
-          if grep -qE "^CONFIG_PACKAGE_kmod-loop=y" .config; then
-            echo "  kmod-loop = ON"
-          fi
+          for p in kmod-loop losetup; do
+            if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
+              echo "  $p = ON"
+            fi
+          done
 
           echo "=== TCP 拥塞控制 ==="
           for p in kmod-tcp-bbr kmod-sched kmod-tcp-hybla kmod-tcp-scalable; do

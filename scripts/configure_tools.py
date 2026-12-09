@@ -79,7 +79,11 @@ ITEMS = {
         # 权限位，apk 装不进去，必须走这个方式。
         # 注意：还需要 losetup 命令，由 busybox 提供，默认已编入。
         'luci': [],
-        'pkgs': ['kmod-loop'],
+        # kmod-loop 提供内核支持（loop.ko），losetup 提供用户态命令。
+        # 两个缺一不可：busybox 的 losetup applet 默认没开
+        #（BUSYBOX_DEFAULT_LOSETUP=n，设备上实测 applet not found），
+        # 所以单独装 util-linux 的 losetup 包，不去改 busybox 配置。
+        'pkgs': ['kmod-loop', 'losetup'],
         'off': [],
     },
     'bbr': {
