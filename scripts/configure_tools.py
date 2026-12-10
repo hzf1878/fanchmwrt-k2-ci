@@ -121,7 +121,10 @@ ITEMS = {
         # 注意：认证文件必须 chgrp www-data + chmod 640，
         # lighttpd 以 http 用户运行，600 root:root 会读不到导致 401。
         'luci': [],
-        'pkgs': ['lighttpd', 'lighttpd-mod-webdav',
+        # lighttpd-mod-authn_file 依赖 lighttpd-mod-auth，必须显式选中，
+        # 否则 make defconfig 会因依赖不可满足把 authn_file 整个丢弃 ——
+        # 和 iStore 的 luci-app-store 是同一类问题（config.buildinfo 里整行消失）。
+        'pkgs': ['lighttpd', 'lighttpd-mod-webdav', 'lighttpd-mod-auth',
                  'lighttpd-mod-authn_file', 'lighttpd-mod-alias'],
         'off': [],
     },

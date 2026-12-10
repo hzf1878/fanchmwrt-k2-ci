@@ -941,7 +941,7 @@ jobs:
           for p in luci-app-ttyd luci-app-wol luci-app-wifischedule \
                    luci-app-advanced-reboot luci-app-upnp luci-app-filebrowser \
                    luci-theme-maofan luci-app-maofan maofan-data maofan-stun \
-                   lighttpd lighttpd-mod-webdav lighttpd-mod-authn_file lighttpd-mod-alias; do
+                   lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file lighttpd-mod-alias; do
             if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
               echo "  $p = ON"
             fi
