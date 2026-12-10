@@ -722,6 +722,31 @@ jobs:
           install -d files/etc/rc.d
           ln -sf ../init.d/lighttpd files/etc/rc.d/S50lighttpd 2>/dev/null || true
 
+      - name: Add tcp-fq (BBR pacing)
+        if: steps.params.outputs.with_bbr == 'true'
+        run: |
+          cd openwrt
+          # BBR 靠 fq 调度器做 pacing。kmod-sched 提供了 sch_fq 模块，
+          # 但默认没有任何接口使用它，需要开机挂上。
+          #
+          # 脚本必须放在 patches/conditional/ 而不是 files/：
+          # files/ 是无条件覆盖进 rootfs 的（见 Clone upstream source 里的
+          # cp -a ../files/. ./），放那里会导致没勾 with_bbr 的构建也带上脚本。
+          echo "=== 注入 tcp-fq 开机脚本 ==="
+          install -d files/etc/init.d
+          cp ../patches/conditional/tcp-fq files/etc/init.d/tcp-fq
+          chmod 755 files/etc/init.d/tcp-fq
+
+          # 预置开机软链接。不要依赖 /etc/init.d/tcp-fq enable：
+          # rc.common 的 enable 在镜像构建阶段行为不可靠（实测不建链接），
+          # 直接在 files 里放好链接最稳。
+          install -d files/etc/rc.d
+          ln -sf ../init.d/tcp-fq files/etc/rc.d/S99tcp-fq
+          ln -sf ../init.d/tcp-fq files/etc/rc.d/K10tcp-fq
+
+          echo "  tcp-fq          -> /etc/init.d/"
+          echo "  S99tcp-fq       -> /etc/rc.d/"
+
       - name: Load build config
         run: |
           cd openwrt

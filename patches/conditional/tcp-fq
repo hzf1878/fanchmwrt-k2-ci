@@ -1,0 +1,64 @@
+#!/bin/sh
+
+# START/STOP 必须在文件靠前位置定义，否则 rc.common 的 enable
+# 无法据此创建 /etc/rc.d 软链接（实测放在注释之后会失败）。
+START=99
+STOP=10
+# BBR 配套：给上网接口挂 fq 调度器做 pacing
+#
+# 背景：
+#   BBR 靠 fq 的 pacing 能力控制发送节奏。内核 4.13+ 有内置 pacing 兜底，
+#   所以不挂 fq 也能跑 BBR，但 fq 是官方推荐配置。
+#   固件里 sch_fq 模块是随 kmod-sched 编入的，但默认没有任何接口使用它。
+#
+# 接口名不能写死：
+#   这台 K2 的 WAN 是「无线中继」（phy0-sta0），不是有线 wan。
+#   不同设备、不同接法下，实际承载流量的接口叫法完全不同：
+#     有线       wan / eth0 / eth1 / pppoe-wan
+#     无线中继   phy0-sta0 / wlan0
+#     无线 AP    phy0-ap0 / phy1-ap0
+#   所以这里遍历所有物理接口，跳开回环和网桥，逐个尝试挂 fq。
+#
+# 为什么排除 br-lan：
+#   tc qdisc 管的是出方向。br-lan 是网桥虚拟设备，实际发送队列在它的
+#   成员接口（eth0 / phy0-ap0 / phy1-ap0）上，给 br-lan 挂 qdisc 毫无作用
+#   （实测 Sent 一直是 0）。所以在成员接口上挂才有意义。
+
+log() { logger -t tcp-fq "$*" 2>/dev/null; }
+
+# 判断是否是值得挂 fq 的接口：跳过 lo、网桥、虚拟设备
+list_interfaces() {
+    for dev in /sys/class/net/*; do
+        name=$(basename "$dev")
+        case "$name" in
+            lo|br-*|docker*|veth*|tun*|tap*|wg*|ifb*) continue ;;
+        esac
+        # 必须有对应的 qdisc 节点，否则是纯虚拟接口
+        [ -d "/sys/class/net/$name/queues" ] || continue
+        # 只处理物理/无线设备：目标是能实际往外发包的接口
+        echo "$name"
+    done
+}
+
+start() {
+    # 等接口就绪：无线中继口和 USB 网卡都属于后出现的设备
+    sleep 5
+
+    # 确保模块已加载
+    lsmod 2>/dev/null | grep -q '^sch_fq' || modprobe sch_fq 2>/dev/null
+
+    for dev in $(list_interfaces); do
+        if tc qdisc replace dev "$dev" root fq 2>/dev/null; then
+            log "fq attached to $dev"
+        else
+            log "skip $dev (not supported)"
+        fi
+    done
+}
+
+stop() {
+    # 卸载时回退到默认的 fq_codel，不影响系统
+    for dev in $(list_interfaces); do
+        tc qdisc replace dev "$dev" root fq_codel 2>/dev/null
+    done
+}
