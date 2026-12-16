@@ -73,7 +73,6 @@ def register(key: str) -> bool:
         print(f'anchor not found: {ANCHOR}', file=sys.stderr)
         raise SystemExit(1)
 
-    # 32m-dsa 的锚点在别的板子后面也行；统一放 ANCHOR 前
     src = src.replace(ANCHOR, DEVICES[key] + ANCHOR, 1)
     with open(MK, 'w', encoding='utf-8') as fh:
         fh.write(src)

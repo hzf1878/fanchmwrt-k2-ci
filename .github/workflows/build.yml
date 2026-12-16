@@ -993,6 +993,7 @@ jobs:
           if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
             sed -i "s/^CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m=y/# CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m is not set/" .config
             echo "CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m-dsa=y" >> .config
+            sed -i 's|^CONFIG_TARGET_PROFILE="DEVICE_phicomm_k2-32m"|CONFIG_TARGET_PROFILE="DEVICE_phicomm_k2-32m-dsa"|' .config
             echo "dsa-ppe: device -> phicomm_k2-32m-dsa"
           fi
 
@@ -1200,6 +1201,17 @@ jobs:
           fi
 
           make defconfig
+
+          # dsa-ppe 实验：defconfig 可能把 dsa 包丢掉（依赖解析），再断言一次
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            for p in kmod-dsa kmod-dsa-mt7620; do
+              if ! grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
+                echo "::warning title=dsa-ppe 包被 defconfig 丢弃::$p 未进入 .config，手动补上"
+                echo "CONFIG_PACKAGE_$p=y" >> .config
+              fi
+            done
+            grep -nE 'dsa-mt7620|CONFIG_PACKAGE_swconfig' .config | head -5
+          fi
 
           # defconfig 会按 Kconfig 默认值重排，可能把 USE_APK 改回去，
           # 这里再验一次，确保最终 .config 里真的是 apk 模式。
