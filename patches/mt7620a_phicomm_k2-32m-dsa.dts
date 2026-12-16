@@ -3,8 +3,8 @@
 #include "mt7620a_phicomm_k2x.dtsi"
 
 / {
-	compatible = "phicomm,k2-32m", "ralink,mt7620a-soc";
-	model = "Phicomm K2 (32M flash, 256M RAM, USB2 mod)";
+	compatible = "phicomm,k2-32m-dsa", "ralink,mt7620a-soc";
+	model = "Phicomm K2 (32M flash, 256M RAM, USB2 mod, DSA+PPE exp)";
 };
 
 &partitions {
@@ -16,6 +16,8 @@
 };
 
 &ethernet {
+	/* mtk_eth.ko of_match 只认 -upstream 串（上游 336 补丁没同步改 dtsi） */
+	compatible = "mediatek,mt7620-eth-upstream";
 	mediatek,portmap = "llllw";
 
 	mdio-bus {

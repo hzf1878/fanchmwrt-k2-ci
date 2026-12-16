@@ -50,7 +50,7 @@ TARGET_DEVICES += phicomm_k2-32m
   DEVICE_PACKAGES := kmod-mt76x2 kmod-dsa-mt7620 -swconfig
   DEVICE_COMPAT_VERSION := 1.1
   DEVICE_COMPAT_MESSAGE := Config cannot be migrated from swconfig to DSA
-  SUPPORTED_DEVICES += psg1218 psg1218a phicomm,psg1218a
+  SUPPORTED_DEVICES += phicomm,k2-32m-dsa psg1218 psg1218a phicomm,psg1218a
 endef
 TARGET_DEVICES += phicomm_k2-32m-dsa
 
