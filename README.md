@@ -48,6 +48,19 @@
 | `with_filebrowser` | 关 | FileBrowser 文件管理（仅界面，约 1KB，无二进制） |
 | `with_ftp` | 关 | FTP 共享 vsftpd（约 145KB，共享 U 盘用） |
 | `with_usb` | 关 | 启用 USB 2.0（仅限焊接了 USB 口的改装机，约 1MB） |
+| `with_exfat` | 关 | exFAT 支持（约 152KB）。依赖 `with_usb`，未开 USB 时自动忽略 |
+| `with_ntfs` | 关 | NTFS 支持（约 1.18MB，内核 ntfs3）。依赖 `with_usb`，未开 USB 时自动忽略 |
+| `with_loop` | 关 | Loop 设备支持（kmod-loop + losetup，约 20KB）。把镜像文件挂成块设备 |
+| `with_webdav` | 关 | **WebDAV 共享**（lighttpd + webdav 模块，约 2MB）。把 U 盘挂成 `/dav/` |
+| `with_mwan3` | 关 | **MWAN3 多线负载均衡 + 多拨**（syncdial/macvlan，约 300KB）。需有线 PPPoE 上游 |
+| `with_maofan` | 关 | **MaoFan 猫点饭主题**（现代界面 + 家庭网络仪表盘，约 0.5MB） |
+| `qos_engine` | `none` | 队列管理：`none` / `sqm`（CAKE，开箱即用）/ `qosmate`（可按 DSCP 分类） |
+| `cc_engine` | 空 | TCP 拥塞控制算法，**逗号分隔可多选**：`bbr` / `hybla` / `scalable`。例 `bbr,hybla` |
+| `source` | `fanchmwrt` | 源码来源：`fanchmwrt` / `immortalwrt` / `openwrt` / `xwrt` |
+
+> **`workflow_dispatch` 的 inputs 上限是 25 个**（GitHub 硬限制）。
+> 当前刚好 25 个；再加参数时必须先合并现有的，否则工作流会在启动阶段直接
+> `startup_failure`（连 job 都不创建，看不到任何日志）。
 
 ### 自动联动规则
 
@@ -198,13 +211,32 @@ config/k2-32m.config                 32MB flash 编译配置
 patches/mt7620a_phicomm_k2-16m.dts   16M 分区表设备树
 patches/mt7620a_phicomm_k2-32m.dts   32M 分区表设备树
 
+patches/conditional/                 **只在对应开关勾选时才注入的文件**
+  30-webdav.conf                     lighttpd WebDAV 配置（with_webdav）
+  99-webdav-init                     WebDAV 首启初始化：生成随机密码/修权限
+  99-maofan-default-theme            MaoFan 预置为默认主题（with_maofan）
+  tcp-fq                             fq 调度器开机脚本（with_bbr）
+  qosmate-inline-rules.nft           qosmate 的 DSCP 分类规则
+                                     （用户提供的 24 条，经 nft --check 验证）
+
+files/                               无条件覆盖层（随每次构建进 rootfs）：
+  etc/config/fstab                   U 盘自动挂载策略（不写死 UUID）
+  etc/rc.local                       开机自启：fwx 初始化、SSR 依赖占位、
+                                     特征库图标自愈
+  etc/crontabs/root                  定时任务（特征库巡检 + SSR 订阅更新）
+  usr/bin/*.sh                       各类兜底与自愈脚本（见下）
+
 scripts/register_device.py           注册 16M/32M 设备到 mt7620.mk（幂等）
 scripts/configure_ssrplus.py         ssr-plus 开关、helloworld feed、SFE 取舍
 scripts/configure_ss_full.py         SS/SSR 内核（必须在 ssrplus 之后执行）
 scripts/configure_fastnat.py         fastnat 面板（只控界面，不碰内核模块）
 scripts/configure_tools.py           可选组件逐项开关（ttyd/wol/wifischedule/
-                                     advreboot/upnp/filebrowser/ftp）
+                                     advreboot/upnp/filebrowser/ftp/loop/
+                                     mwan3/webdav/maofan/qosmate/sqm/bbr…）
 scripts/configure_usb.py             USB 2.0 支持（仅改装机）
+scripts/strip_fwx.py                 非 fanchmwrt 源码时为固件剥离厂商专属组件
+                                     （fwx 全家桶 / luci-theme-fanchmwrt）
+scripts/fix_rust_llvm.py             关闭 rust 宿主编译的 LLVM 下载（该 CDN 已 404）
 
 scripts/test_cache_filter.sh         缓存清理过滤逻辑自测
 scripts/test_cache_switches.sh       缓存开关逻辑自测
@@ -413,6 +445,152 @@ vfat `iocharset=utf8` 解决，与 vsftpd 无关。
 
 **`secure_chroot_dir=/var/run/vsftpd` 目录必须存在**，否则 vsftpd 启动即退出。
 
+## WebDAV 共享（with_webdav）
+
+固件自带 lighttpd + mod_webdav，把 `/mnt/sda1`（U 盘）挂成 WebDAV。
+
+| 项 | 值 |
+|---|---|
+| 地址 | `http://<路由器IP>:8080/dav/` |
+| 端口 | **8080**（避开 uhttpd 的 80） |
+| 账号 | 首次开机**随机生成**，见 `/root/webdav-credentials.txt` |
+| 开机自启 | 有（`S50lighttpd`） |
+
+编译时注入三样东西：
+
+1. `30-webdav.conf` → `/etc/lighttpd/conf.d/`
+2. `99-webdav-init` → `/etc/uci-defaults/`（建账号、修权限、建目录）
+3. `/etc/rc.d/S50lighttpd` 软链接
+
+### 两个必踩的坑
+
+**认证文件权限**：lighttpd 以 `http` 用户运行。`webdav.user` 若是
+`600 root:root` 会读不到，日志报 `fdevents_load_file(): Permission denied`，
+HTTP 一直 401（即使密码正确）。必须：
+
+```sh
+chgrp www-data /etc/lighttpd/webdav.user
+chmod 640 /etc/lighttpd/webdav.user
+```
+
+**挂载点兜底**：U 盘没插时 `/mnt/sda1` 不存在，lighttpd 会报 500。
+初始化脚本先 `mkdir -p /mnt/sda1`，至少返回 404 而不是内部错误。
+
+## MaoFan 主题（with_maofan）
+
+现代极简 UI + 家庭网络仪表盘，四个包：
+
+| 包 | 说明 |
+|---|---|
+| `maofan-data` | ucode 后台采集器 |
+| `maofan-stun` | 纯 C 的 NAT 探测工具 |
+| `luci-theme-maofan` | 主题 |
+| `luci-app-maofan` | 仪表盘 |
+
+从 `huladabang/luci-theme-maofan` 取源码，注入 `package/maofan/`。
+
+**默认主题**：自带的 `uci-defaults/30-luci-theme-maofan` 只**注册**主题
+不激活（作者有意保留用户当前选择）。本仓库额外注入
+`99-maofan-default-theme`，勾上 `with_maofan` 刷完机就是 MaoFan 主题。
+
+**仪表盘的「硬件加速」是误报**：它看到 `nf_flow_table` 存在就标绿，
+但 MT7620A 没有 PPE 引擎，实际是软件 flowtable（见「加速功能说明」）。
+
+## 队列管理（qos_engine）与拥塞控制（cc_engine）
+
+两个**独立维度**，容易混：
+
+| 参数 | 管什么 | 取值 |
+|---|---|---|
+| `qos_engine` | **队列调度**（root qdisc） | `none` / `sqm` / `qosmate` |
+| `cc_engine` | **TCP 拥塞控制**（sysctl） | 逗号多选：`bbr` `hybla` `scalable` |
+
+### qos_engine
+
+| 取值 | 内容 |
+|---|---|
+| `sqm` | `sqm-scripts` + `luci-app-sqm` + CAKE，填个带宽就能用 |
+| `qosmate` | `hudra0/qosmate`（nftables 分类）+ LuCI 前端 + 中文 lmo |
+
+两者**互斥**（都接管 root qdisc），用 choice 从参数层面保证。
+
+**qosmate 的依赖**（12 个 kmod + 前端）：`kmod-veth` `kmod-netem`
+`kmod-sched-ctinfo` `kmod-sched-red` `tc-full` `ip-full` `jq`
+`coreutils-sleep` `luci-lib-jsonc` `lua` `kmod-sched` `kmod-sched-cake`
+`kmod-ifb` —— 缺一个就会被 `make defconfig` 整行丢弃（见「已知限制」）。
+
+**qosmate 的汉化**：它的 Makefile 不用 `luci.mk`，`po/zh_Hans/` 不会被编译。
+本仓库在构建时调 `po2lmo` 把 zh_Hans 编成
+`/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo`。
+
+### cc_engine
+
+| 算法 | 大小 | 说明 |
+|---|---|---|
+| `bbr` | 60KB | 抗丢包，另需 `kmod-sched` |
+| `hybla` | 30KB | 高延迟 / 卫星链路 |
+| `scalable` | 30KB | 高带宽大窗口 |
+
+**与 qos_engine 的冲突**：`bbr` 会额外挂 `root fq`（`tcp-fq` 脚本），
+和 SQM/QoSmate 的 `cake`/`hfsc`/`htb` 抢同一个 root qdisc。所以
+`qos_engine != none` 且 `cc_engine` 含 `bbr` 时会直接 `::error` 退出。
+
+`hybla` / `scalable` 只改 sysctl（不动 qdisc），**可以和 SQM/QoSmate 共存**。
+
+> 注：BBR 的 pacing 在 SQM 的 CAKE 下由 CAKE 提供，所以跑 SQM 时
+> 把 `cc_engine` 留空或换成 hybla/scalable 就好。
+
+## MWAN3 多线负载均衡 + 多拨（with_mwan3）
+
+| 包 | 说明 |
+|---|---|
+| `mwan3` + `luci-app-mwan3` | 多线负载均衡 / 故障切换 |
+| `luci-app-syncdial` | **多拨**：macvlan 造虚拟 WAN + 各自拨号 |
+| `kmod-macvlan` | 多拨的虚拟网卡驱动 |
+| `ipset` / `iptables` / … | mwan3 依赖 |
+
+**前提**：需要**有线 PPPoE 上游**，并且运营商允许同一账号多拨。
+无线中继（`phy0-sta0`）只有一个上游，多拨填了也没用。
+
+## Loop 设备与 BBR 的 fq（with_loop / with_bbr）
+
+- **`with_loop`**：`kmod-loop` + `losetup`，让普通文件也能挂成块设备。
+  典型用途是在 exFAT 的 U 盘上放一个 ext4 镜像，当作安装目录（exFAT
+  不支持符号链接和权限位，apk 装不进去）。
+  注意 `CONFIG_BLK_DEV_LOOP` 在上游 config 里是 `not set`，
+  且 busybox 的 losetup applet 默认也没开（`BUSYBOX_DEFAULT_LOSETUP=n`），
+  所以两个都要补。
+
+- **`with_bbr` 的 `tcp-fq`**：BBR 需要 fq 调度器做 pacing。脚本遍历
+  `/sys/class/net/*`（跳过 `lo` / 网桥 / 虚拟设备）自动挂 fq，
+  不写死接口名（无线中继下 WAN 是 `phy0-sta0`，有线下是 `eth0`/`pppoe-wan`）。
+
+  > **脚本第一行必须是 `#!/bin/sh /etc/rc.common`**。写成 `#!/bin/sh`
+  会导致只定义函数、没有任何入口调用，`/etc/init.d/tcp-fq start`
+  静默无效果（个坑实际踩过）。
+
+## 源码来源（source）
+
+| 取值 | 仓库 @ 分支 |
+|---|---|
+| `fanchmwrt`（默认） | `fanchmwrt/fanchmwrt` @ `fanchmwrt-25.12.6` |
+| `immortalwrt` | `immortalwrt/immortalwrt` @ `openwrt-25.12` |
+| `openwrt` | `openwrt/openwrt` @ `v25.12.6` |
+| `xwrt` | `x-wrt/x-wrt` @ `master` |
+
+**2026-12 修复的两个构建问题**：
+
+1. **rust 宿主编译器**：`feeds/packages/lang/rust/Makefile` 硬编码了
+   `llvm.download-ci-llvm=true`，去 `ci-artifacts.rust-lang.org` 拉预编译
+   LLVM；而 rust 1.96.0 那个构件 **404**，bootstrap 直接失败
+   （`ERROR: failed to download llvm from ci`）。
+   `fix_rust_llvm.py` 把它改成 `false`，改为源码本地构建。
+2. **非 fanchmwrt 源码要剥离厂商组件**：config 里的 60+ 项 fwx 组件
+   （`fwxd`、`luci-app-fwx-*`、`luci-theme-fanchmwrt` 等）**只存在于
+   fanchmwrt 的专属 feed**，immortalwrt / openwrt / xwrt 没有。
+   `strip_fwx.py` 在构建时静默剥离这些选项（不剥离会 `Cannot install
+   package luci-app-fwx-*` 后 Error 255）。
+
 ## 已知限制
 
 - 原厂 64MB 内存版本跑满 LuCI 后余量紧张；改装 256MB 版无此问题
@@ -423,6 +601,48 @@ vfat `iocharset=utf8` 解决，与 vsftpd 无关。
 - MT7620A 是**单核**，默认 580MHz（Breed 可超至 620MHz），RPS / SMP affinity 之类的多核调优无效
 - MT7620A **无 PPE 硬件加速**，所谓 HNAT 在此平台是软件实现
 - Kcptun / xkcptun 类 UDP 加速在单核 580MHz 上会严重拖慢路由，不建议使用
+- `workflow_dispatch` 的 inputs 上限是 **25 个**（GitHub 硬限制，当前正好 25）。
+  超了会在工作流启动阶段直接 `startup_failure`——连 job 都不创建，
+  日志页什么都没有，只有提示
+  `you may only define up to 25 inputs for a workflow_dispatch event`
+
+### `make defconfig` 会静默丢掉依赖不满足的包
+
+这是本仓库反复踩的坑，务必记住：
+
+**依赖不可满足时，`make defconfig` 会把整个包从 config 里删除——不报错、
+不告警，也不留 `# CONFIG_PACKAGE_xxx is not set` 那一行**（整行消失）。
+最终 manifest 里就没有它，而构建看起来完全正常。
+
+踩过的两次：
+
+| 包 | 缺少的依赖 | 后果 |
+|---|---|---|
+| `lighttpd-mod-authn_file` | `lighttpd-mod-auth` | #79 缺包（已修） |
+| `luci-app-store` | 未定位（iStore 最终移除） | #76~#78 三连败 |
+
+`config.buildinfo` 里能看到：`CONFIG_PACKAGE_luci-app-store` **整行消失**，
+不是 `is not set` —— 这就是「整个包被丢弃」的特征。
+
+**排查方法**：勾选后看 `config.buildinfo` 里该包是否仍存在且为 `=y`；
+只在 `manifest` 里查还不够（那时已经晚了）。
+
+**对策**：在 `configure_tools.py` 里把依赖**逐个显式列全**（照抄上游
+Makefile 的 `DEPENDS` / `LUCI_DEPENDS`），不要指望自动解析。
+
+### 构建日志拿不到怎么办
+
+本仓库的 Actions 日志接口一直返回 403（deploy key 无权限）。
+所以失败诊断写在两处：
+
+- **job summary** —— 在 Actions 页面（需浏览器）
+- **`::error` annotation** —— 可通过 API 读：
+
+  ```
+  GET /repos/<owner>/<repo>/check-runs/<job_id>/annotations
+  ```
+
+  编译失败时会把关键错误行与末尾 20 行打进去。
 
 ## 许可证
 
