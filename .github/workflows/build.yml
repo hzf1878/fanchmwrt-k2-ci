@@ -134,15 +134,10 @@ on:
           - sqm
           - qosmate
       cc_engine:
-        description: 'TCP 拥塞控制算法（三选一）。bbr=抗丢包（还需 with_bbr 的 tcp-fq 才能完整 pacing）；hybla=高延迟链路优化；scalable=高带宽大窗口优化'
-        required: true
-        default: 'none'
-        type: choice
-        options:
-          - none
-          - bbr
-          - hybla
-          - scalable
+        description: 'TCP 拥塞控制算法（可多选，逗号分隔，可留空）。bbr=抗丢包；hybla=高延迟链路；scalable=高带宽大窗口。例：bbr,hybla。注意选 bbr 时会挂 root fq，与 qos_engine 冲突'
+        required: false
+        default: ''
+        type: string
       source:
         description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
         required: true
@@ -312,14 +307,31 @@ jobs:
 
           # 拥塞控制算法（三选一）：bbr / hybla / scalable / none。
           CC_ENGINE="${{ github.event.inputs.cc_engine }}"
-          if [ -z "$CC_ENGINE" ]; then CC_ENGINE="none"; fi
-          echo "cc_engine=$CC_ENGINE"
+          # 归一化：去空格、转小写、去空项（留空表示不装任何算法）
+          CC_ENGINE=$(echo "$CC_ENGINE" | tr -d " " | tr "A-Z" "a-z")
+          echo "cc_engine(raw)=$CC_ENGINE"
 
           WITH_BBR="false"; WITH_HYBLA="false"; WITH_SCALABLE="false"
-          case "$CC_ENGINE" in
-            bbr)      WITH_BBR="true" ;;
-            hybla)    WITH_HYBLA="true" ;;
-            scalable) WITH_SCALABLE="true" ;;
+          CC_VALID="bbr hybla scalable"
+          CC_OK=""
+          OLDIFS="$IFS"; IFS=","
+          for item in $CC_ENGINE; do
+            [ -z "$item" ] && continue
+            case " $CC_VALID " in
+              *" $item "*) CC_OK="${CC_OK:+$CC_OK,}$item" ;;
+              *) echo "::error title=cc_engine 取值非法::不支持 \"$item\"，可选: $CC_VALID"; exit 1 ;;
+            esac
+          done
+          IFS="$OLDIFS"
+          echo "cc_engine=$CC_OK"
+          case ",$CC_OK," in
+            *,bbr,*)      WITH_BBR="true" ;;
+          esac
+          case ",$CC_OK," in
+            *,hybla,*)    WITH_HYBLA="true" ;;
+          esac
+          case ",$CC_OK," in
+            *,scalable,*) WITH_SCALABLE="true" ;;
           esac
 
           # qosmate 和 SQM 都接管接口 root qdisc（cake/hfsc/htb），互斥。
@@ -518,7 +530,7 @@ jobs:
           echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
           echo "with_hybla=$WITH_HYBLA" >> "$GITHUB_OUTPUT"
           echo "with_scalable=$WITH_SCALABLE" >> "$GITHUB_OUTPUT"
-          echo "cc_engine=$CC_ENGINE" >> "$GITHUB_OUTPUT"
+          echo "cc_engine=$CC_OK" >> "$GITHUB_OUTPUT"
 
           echo "Device        : $DEVICE"
           echo "Config hash   : $CFG_HASH"
