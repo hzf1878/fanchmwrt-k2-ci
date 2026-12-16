@@ -106,6 +106,26 @@ ITEMS = {
                  'iptables', 'iptables-mod-ipopt'],
         'off': [],
     },
+    'qosmate': {
+        'desc': 'QoSmate 流量管理（nftables 分类 + CAKE/HFSC/HTB）',
+        # 比 SQM 更强：可按 DSCP/端口/IP 分类给游戏等打优先级。
+        # 但 CPU 开销更高（要跑 nftables 分类规则），K2 的 580MHz 单核吃力。
+        # 和 sqm 二选一（由 build.yml 的 qos_engine 参数保证）。
+        # 和 with_bbr 的 fq 互斥（root qdisc 只能有一个）。
+        #
+        # 依赖来自 qosmate 初始化脚本的 REQUIRED_PACKAGES：
+        #   kmod-sched ip-full kmod-veth tc-full kmod-netem kmod-sched-ctinfo
+        #   kmod-ifb kmod-sched-cake kmod-sched-red luci-lib-jsonc lua jq
+        #   coreutils-sleep
+        # 其中 ip-full / kmod-ifb / kmod-sched-cake / luci-lib-jsonc / lua
+        # 已经随其他选项或默认编入，这里仍全列，避免依赖缺失被 defconfig 丢。
+        'luci': ['luci-app-qosmate'],
+        'pkgs': ['qosmate',
+                 'kmod-sched', 'kmod-veth', 'kmod-netem', 'kmod-sched-ctinfo',
+                 'kmod-sched-red', 'kmod-sched-cake', 'kmod-ifb', 'tc-full',
+                 'ip-full', 'luci-lib-jsonc', 'lua', 'jq', 'coreutils-sleep'],
+        'off': [],
+    },
     'bbr': {
         'desc': 'BBR 拥塞控制',
         # kmod-tcp-bbr 提供 tcp_bbr.ko，并自带 /etc/sysctl.d/12-tcp-bbr.conf

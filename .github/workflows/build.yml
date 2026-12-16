@@ -119,11 +119,15 @@ on:
         required: true
         default: false
         type: boolean
-      with_sqm:
-        description: 'SQM 智能队列管理（CAKE，约 1MB）。解决 bufferbloat。与 with_bbr 的 fq 互斥，同时勾选会报错'
+      qos_engine:
+        description: '队列管理（二选一，互相冲突只能选一个；均与 with_bbr 的 fq 互斥）。sqm=SQM/CAKE 开箱即用；qosmate=QoSmate 可按 DSCP 分类（CPU 开销更高）'
         required: true
-        default: false
-        type: boolean
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - sqm
+          - qosmate
       with_bbr:
         description: 'BBR 拥塞控制（kmod-tcp-bbr + kmod-sched，约 60KB，抗丢包）'
         required: true
@@ -298,15 +302,17 @@ jobs:
           if [ -z "$WITH_MAOFAN" ]; then WITH_MAOFAN="false"; fi
 
           # TCP 拥塞控制：三个独立勾选框，可任意组合
-          WITH_SQM="${{ github.event.inputs.with_sqm }}"
-          if [ -z "$WITH_SQM" ]; then WITH_SQM="false"; fi
+          # 队列管理：sqm / qosmate 二选一，none 表示都不装。
+          QOS_ENGINE="${{ github.event.inputs.qos_engine }}"
+          if [ -z "$QOS_ENGINE" ]; then QOS_ENGINE="none"; fi
+          echo "qos_engine=$QOS_ENGINE"
 
-          # SQM 与 BBR 的 fq 互斥：两者都改接口的 root qdisc，只能一个生效。
-          if [ "$WITH_SQM" = "true" ] && [ "${{ github.event.inputs.with_bbr }}" = "true" ]; then
-            echo "::error title=with_sqm 与 with_bbr 冲突::SQM 要用 cake 接管 root qdisc，BBR 配套的 fq 也要写 root qdisc，两者只能有一个。请只勾一个（用 SQM 时 BBR 不需要 fq，CAKE 自带 pacing）。"
+          # qosmate 和 SQM 都接管接口 root qdisc（cake/hfsc/htb），互斥。
+          # 两者也和 with_bbr 的 tcp-fq 脚本互斥（那个写 root fq）。
+          if [ "$QOS_ENGINE" != "none" ] && [ "${{ github.event.inputs.with_bbr }}" = "true" ]; then
+            echo "::error title=qos_engine 与 with_bbr 冲突::$QOS_ENGINE 要接管接口 root qdisc，BBR 配套的 fq 也要写 root qdisc，只能有一个。用 SQM/QoSmate 时不要勾 with_bbr（它们自带 pacing）。"
             exit 1
           fi
-          echo "sqm=$WITH_SQM"
 
           WITH_BBR="${{ github.event.inputs.with_bbr }}"
           if [ -z "$WITH_BBR" ]; then WITH_BBR="false"; fi
@@ -497,7 +503,7 @@ jobs:
           echo "with_loop=$WITH_LOOP" >> "$GITHUB_OUTPUT"
           echo "with_webdav=$WITH_WEBDAV" >> "$GITHUB_OUTPUT"
           echo "with_maofan=$WITH_MAOFAN" >> "$GITHUB_OUTPUT"
-          echo "with_sqm=$WITH_SQM" >> "$GITHUB_OUTPUT"
+          echo "qos_engine=$QOS_ENGINE" >> "$GITHUB_OUTPUT"
           echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
           echo "with_hybla=$WITH_HYBLA" >> "$GITHUB_OUTPUT"
           echo "with_scalable=$WITH_SCALABLE" >> "$GITHUB_OUTPUT"
@@ -763,6 +769,61 @@ jobs:
           echo "  tcp-fq          -> /etc/init.d/"
           echo "  S99tcp-fq       -> /etc/rc.d/"
 
+      - name: Add QoSmate
+        if: steps.params.outputs.qos_engine == 'qosmate'
+        run: |
+          cd openwrt
+          # qosmate 不在任何公开 feed 里，从上游仓库取源码注入 package 树。
+          # 两个仓库：
+          #   hudra0/qosmate             后端（脚本 + init + 配置）
+          #   hudra0/luci-app-qosmate    前端（LuCI 界面）
+          #
+          # 注意上游 Makefile 只 install 了 etc/ 下 4 个文件，但 0.5.48 的
+          # 脚本实际会读 usr/lib/qosmate/*.sh 和 usr/lib/tc/*.dist：
+          #   QOSMATE_LIB_DIR=/usr/lib/qosmate
+          #   QOSMATE_LIB_TC/QOSMATE_LIB_CAKE/...
+          # 所以这里不依赖 Makefile 的 install，直接把整个仓库文件树铺进
+          # package 树（另一部分靠 files/ 覆盖），确保文件齐全。
+          echo "=== 获取 QoSmate 后端 ==="
+          MIRROR_PREFIX="https://ghfast.top/"
+          if ! git clone --depth=1 "${MIRROR_PREFIX}https://github.com/hudra0/qosmate.git" /tmp/qosmate 2>/dev/null; then
+            echo "镜像失败，回退 GitHub 直连"
+            git clone --depth=1 https://github.com/hudra0/qosmate.git /tmp/qosmate
+          fi
+          git -C /tmp/qosmate log -1 --format='qosmate commit %h %ad' --date=short
+
+          echo "=== 获取 QoSmate 前端 ==="
+          if ! git clone --depth=1 "${MIRROR_PREFIX}https://github.com/hudra0/luci-app-qosmate.git" /tmp/qosmate-luci 2>/dev/null; then
+            echo "镜像失败，回退 GitHub 直连"
+            git clone --depth=1 https://github.com/hudra0/luci-app-qosmate.git /tmp/qosmate-luci
+          fi
+          git -C /tmp/qosmate-luci log -1 --format='luci commit %h %ad' --date=short
+
+          mkdir -p package/qosmate
+          cp -r /tmp/qosmate/. package/qosmate/
+          rm -rf package/qosmate/.git
+          cp -r /tmp/qosmate-luci package/qosmate-luci
+          rm -rf package/qosmate-luci/.git
+
+          echo "=== 已注入 ==="
+          ls package/qosmate/ package/qosmate-luci/ 2>/dev/null | head -20
+
+          # ---- 补齐上游 Makefile 漏装的文件 ----
+          # qosmate 的 init 脚本里声明了：
+          #   QOSMATE_LIB_DIR=/usr/lib/qosmate
+          #   QOSMATE_LIB_TC/QOSMATE_LIB_CAKE/QOSMATE_LIB_HFSC_HYBRID/QOSMATE_LIB_HTB
+          # 还列出了 /usr/lib/tc/experimental.dist 等文件，但 Makefile 的
+          # install 段只装了 etc/ 下 4 个文件。这些文件不补上，脚本启动会
+          # 找不到库直接失败。
+          # 用 files/ 覆盖层放（build.yml 的 Clone upstream source 会
+          # cp -a ../files/. ./ 进 rootfs），这样不依赖 Makefile。
+          echo "=== 补齐 usr/lib 文件 ==="
+          mkdir -p files/usr/lib/qosmate files/usr/lib/tc
+          cp /tmp/qosmate/usr/lib/qosmate/*.sh files/usr/lib/qosmate/
+          cp /tmp/qosmate/usr/lib/tc/* files/usr/lib/tc/
+          chmod 644 files/usr/lib/qosmate/*.sh files/usr/lib/tc/*
+          ls files/usr/lib/qosmate/ files/usr/lib/tc/ | head -20
+
       - name: Load build config
         run: |
           cd openwrt
@@ -850,13 +911,22 @@ jobs:
             fi
           done
 
+          # ---- 队列管理（sqm / qosmate 二选一）----
+          echo "=== 队列管理: ${{ steps.params.outputs.qos_engine }} ==="
+          for eng in sqm qosmate; do
+            if [ "${{ steps.params.outputs.qos_engine }}" = "$eng" ]; then
+              python3 ../scripts/configure_tools.py "$eng" enable
+            else
+              python3 ../scripts/configure_tools.py "$eng" disable
+            fi
+          done
+
           # ---- TCP 拥塞控制算法（多选，逗号分隔）----
           # TCP_CC 已在 Resolve build parameters 归一化并校验过；
           # none 时三项全部关闭，保证 config 状态明确。
           echo "=== TCP 拥塞控制算法（三个独立勾选框）==="
           for cc in bbr hybla scalable; do
             case "$cc" in
-              sqm)      VAL="${{ steps.params.outputs.with_sqm }}" ;;
               bbr)      VAL="${{ steps.params.outputs.with_bbr }}" ;;
               hybla)    VAL="${{ steps.params.outputs.with_hybla }}" ;;
               scalable) VAL="${{ steps.params.outputs.with_scalable }}" ;;
@@ -984,7 +1054,9 @@ jobs:
                    luci-app-advanced-reboot luci-app-upnp luci-app-filebrowser \
                    luci-theme-maofan luci-app-maofan maofan-data maofan-stun \
                    lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file lighttpd-mod-alias \
-                   sqm-scripts luci-app-sqm kmod-sched-cake kmod-ifb; do
+                   sqm-scripts luci-app-sqm kmod-sched-cake kmod-ifb \
+                   qosmate luci-app-qosmate kmod-sched-ctinfo kmod-netem kmod-sched-red \
+                   kmod-veth tc-full jq; do
             if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
               echo "  $p = ON"
             fi
