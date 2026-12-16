@@ -378,6 +378,23 @@ jobs:
               WITH_FILEBROWSER="false"
               WITH_FTP="false"
             fi
+
+            # 12 月新增的 6 个参数同样放不下 8M（320KB 可写区）：
+            #   with_loop(20KB) with_webdav(2MB) with_mwan3(300KB)
+            #   with_maofan(0.5MB) qos_engine(sqm/qosmate) cc_engine(30~60KB)
+            # 之前这组没写进 8M 的强制关闭清单，勾了不报错但会超限。
+            if [ "$WITH_LOOP" = "true" ] || [ "$WITH_WEBDAV" = "true" ] \
+               || [ "$WITH_MWAN3" = "true" ] || [ "$WITH_MAOFAN" = "true" ] \
+               || [ "$QOS_ENGINE" != "none" ] || [ -n "$CC_OK" ]; then
+              echo "::warning title=8M 空间不足::k2-8m 可写区仅 320KB，已强制关闭 loop/webdav/mwan3/maofan/qos_engine/cc_engine。"
+              WITH_LOOP="false"
+              WITH_WEBDAV="false"
+              WITH_MWAN3="false"
+              WITH_MAOFAN="false"
+              QOS_ENGINE="none"
+              CC_OK=""
+              WITH_BBR="false"; WITH_HYBLA="false"; WITH_SCALABLE="false"
+            fi
           fi
 
           # 8M：两个都装不下，强制关闭
@@ -440,6 +457,16 @@ jobs:
             EXFAT_ADD=156118         # with_exfat    kmod-fs-exfat + mkfs/fsck.exfat
             NTFS_ADD=1235408         # with_ntfs     kmod-fs-ntfs3 + ntfs-3g + utils
 
+            # 12 月新增（估算值，尚未实测；如果 16M 上报余量负数，
+            # 优先怀疑这几个数值偏乐观）
+            LOOP_ADD=20000           # with_loop    kmod-loop + losetup
+            WEBDAV_ADD=2097152       # with_webdav  lighttpd + webdav/authn_file + alias
+            MWAN3_ADD=307200         # with_mwan3   mwan3 + luci + syncdial + macvlan/ipset
+            MAOFAN_ADD=524288        # with_maofan  4 个包（data/stun/theme/app）
+            QOS_SQM_ADD=1048576      # qos_engine=sqm    sqm-scripts + luci + cake
+            QOS_QOSMATE_ADD=1572864  # qos_engine=qosmate  qosmate + luci + 13 依赖
+            CC_ADD=65536             # cc_engine     每多选一个算法约 30~60KB
+
             # ssr-plus 在 16M 上无解：连同 xray 一起关掉，不做半吊子降级
             if [ "$WITH_SSRPLUS" = "true" ]; then
               NEED=$((BASE_IMG + XRAY_ADD + SSRPLUS_ADD))
@@ -466,6 +493,13 @@ jobs:
               [ "$WITH_USB" = "true" ] && NEED=$((NEED + USB_ADD))
               [ "$WITH_EXFAT" = "true" ] && NEED=$((NEED + EXFAT_ADD))
               [ "$WITH_NTFS" = "true" ] && NEED=$((NEED + NTFS_ADD))
+              [ "$WITH_LOOP" = "true" ] && NEED=$((NEED + LOOP_ADD))
+              [ "$WITH_WEBDAV" = "true" ] && NEED=$((NEED + WEBDAV_ADD))
+              [ "$WITH_MWAN3" = "true" ] && NEED=$((NEED + MWAN3_ADD))
+              [ "$WITH_MAOFAN" = "true" ] && NEED=$((NEED + MAOFAN_ADD))
+              [ "$QOS_ENGINE" = "sqm" ] && NEED=$((NEED + QOS_SQM_ADD))
+              [ "$QOS_ENGINE" = "qosmate" ] && NEED=$((NEED + QOS_QOSMATE_ADD))
+              [ -n "$CC_OK" ] && NEED=$((NEED + CC_ADD))
 
               echo "=== 16M 空间预算 ==="
               echo "分区上界   : $FW_MAX"
@@ -502,7 +536,45 @@ jobs:
                   WITH_FTP="false"
                   NEED=$((NEED - FTP_ADD))
                 fi
+                # 12 月新增项的超限降级：按体积从大到小依次放弃
+                if [ "$NEED" -gt "$FW_MAX" ] && [ "$QOS_ENGINE" = "qosmate" ]; then
+                  echo "::warning title=16M 装不下 qosmate::已强制关闭 qos_engine（约 1.5MB）"
+                  QOS_ENGINE="none"
+                  NEED=$((NEED - QOS_QOSMATE_ADD))
+                fi
+                if [ "$NEED" -gt "$FW_MAX" ] && [ "$WITH_WEBDAV" = "true" ]; then
+                  echo "::warning title=16M 装不下 webdav::已强制关闭 with_webdav（约 2MB）"
+                  WITH_WEBDAV="false"
+                  NEED=$((NEED - WEBDAV_ADD))
+                fi
+                if [ "$NEED" -gt "$FW_MAX" ] && [ "$QOS_ENGINE" = "sqm" ]; then
+                  echo "::warning title=16M 装不下 SQM::已强制关闭 qos_engine（约 1MB）"
+                  QOS_ENGINE="none"
+                  NEED=$((NEED - QOS_SQM_ADD))
+                fi
+                if [ "$NEED" -gt "$FW_MAX" ] && [ "$WITH_MAOFAN" = "true" ]; then
+                  echo "::warning title=16M 装不下 MaoFan::已强制关闭 with_maofan（约 0.5MB）"
+                  WITH_MAOFAN="false"
+                  NEED=$((NEED - MAOFAN_ADD))
+                fi
+                if [ "$NEED" -gt "$FW_MAX" ] && [ "$WITH_MWAN3" = "true" ]; then
+                  echo "::warning title=16M 装不下 mwan3::已强制关闭 with_mwan3（约 300KB）"
+                  WITH_MWAN3="false"
+                  NEED=$((NEED - MWAN3_ADD))
+                fi
+                if [ "$NEED" -gt "$FW_MAX" ] && [ -n "$CC_OK" ]; then
+                  echo "::warning title=16M 装不下拥塞控制::已强制关闭 cc_engine（约 60KB）"
+                  CC_OK=""
+                  WITH_BBR="false"; WITH_HYBLA="false"; WITH_SCALABLE="false"
+                  NEED=$((NEED - CC_ADD))
+                fi
+                if [ "$NEED" -gt "$FW_MAX" ] && [ "$WITH_LOOP" = "true" ]; then
+                  echo "::warning title=16M 装不下 loop::已强制关闭 with_loop（约 20KB）"
+                  WITH_LOOP="false"
+                  NEED=$((NEED - LOOP_ADD))
+                fi
                 echo "调整后：usb=$WITH_USB exfat=$WITH_EXFAT ntfs=$WITH_NTFS xray=$WITH_XRAY ttyd=$WITH_TTYD ftp=$WITH_FTP upnp=$WITH_UPNP"
+                echo "        loop=$WITH_LOOP webdav=$WITH_WEBDAV mwan3=$WITH_MWAN3 maofan=$WITH_MAOFAN qos=$QOS_ENGINE cc=$CC_OK"
               fi
             fi
           fi

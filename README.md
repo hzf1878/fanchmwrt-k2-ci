@@ -98,29 +98,40 @@ qos_engine≠none, cc_engine 含 bbr     → ::error 退出（root qdisc 只能�
 | `with_usb` | ❌ 强制关闭 | ❌ 强制关闭 | ✅ 可用（需改装硬件） |
 | `with_exfat` | ❌（随 with_usb 关闭） | ❌（随 with_usb 关闭） | ✅ 可用 |
 | `with_ntfs` | ❌（随 with_usb 关闭） | ❌（随 with_usb 关闭） | ✅ 可用 |
-| `with_loop` | ⚠️ 不拦截，但放不下 | ✅ | ✅ |
-| `with_webdav` | ⚠️ 不拦截，但放不下（约 2MB） | ✅ | ✅ |
-| `with_mwan3` | ⚠️ 不拦截，但放不下（约 300KB） | ✅ | ✅ |
-| `with_maofan` | ⚠️ 不拦截，但放不下（约 0.5MB） | ✅ | ✅ |
-| `qos_engine` | ⚠️ 不拦截，但放不下 | ✅ | ✅ |
-| `cc_engine` | ⚠️ 不拦截，但放不下 | ✅ | ✅ |
+| `with_loop` | ❌ 强制关闭 | ✅ | ✅ |
+| `with_webdav` | ❌ 强制关闭（约 2MB） | ✅ | ✅ |
+| `with_mwan3` | ❌ 强制关闭（约 300KB） | ✅ | ✅ |
+| `with_maofan` | ❌ 强制关闭（约 0.5MB） | ✅ | ✅ |
+| `qos_engine` | ❌ 强制关闭 | ✅ | ✅ |
+| `cc_engine` | ❌ 强制关闭 | ✅ | ✅ |
 | `with_ssrplus` | ❌ 强制关闭 | ❌ 强制关闭（超 4.8MB） | ✅ 可用 |
 | `with_ss_full` | ❌ 强制关闭 | ❌ 强制关闭 | ✅ 可用 |
 
 图例：✅ 可用　⚠️ 可用但余量紧张　❌ 会被自动关闭
 
 > **注意**：`with_loop` / `with_webdav` / `with_mwan3` / `with_maofan` /
-> `qos_engine` / `cc_engine` 这几个是 12 月才加的，**还没写进 8M 的强制
-> 关闭列表**（那个列表只覆盖 ttyd/wol/wifischedule/advreboot/upnp/
-> filebrowser/ftp）。在 `k2-8m` 上勾它们不会报错，但 8M 可写区只有 320KB，
-> 编出来会超——要么别勾，要么等这里补上拦截。
+> `qos_engine` / `cc_engine` 这 6 个已写入 8M 的强制关闭列表，在 `k2-8m`
+> 上勾选会在预算阶段被关掉并输出 `::warning`。8M 可写区只有 320KB，这组
+> 参数任何一项都放不下（最小的是 loop 约 20KB）。
+>
+> **16M 上这些新参数的体积是估算值**（尚未实测）：loop 20KB、webdav 约 2MB、
+> mwan3 约 300KB、maofan 约 0.5MB、sqm 约 1MB、qosmate 约 1.5MB、cc 约 60KB。
+> 如果 16M 上报余量偏负，优先怀疑这批估值偏乐观。
 
 **`k2-16m` 上的降级顺序**（超限时按体积从大到小依次放弃）：
 
 ```
-① 关 with_xray（3.5MB）
-② 关 with_ttyd（470KB）
-③ 关 with_upnp（160KB）
+① 关 with_ssrplus（含 xray，直接双关）
+② 关 with_xray（3.5MB）
+③ 关 qos_engine=qosmate（1.5MB）
+④ 关 with_webdav（2MB）
+⑤ 关 qos_engine=sqm（1MB）
+⑥ 关 with_ttyd（470KB）
+⑦ 关 with_maofan（0.5MB）
+⑧ 关 with_mwan3（300KB）
+⑨ 关 with_upnp（160KB）
+⑩ 关 cc_engine（60KB）
+⑪ 关 with_loop（20KB）
 ```
 
 每次降级都会在日志里输出 `::warning`，说明关了哪项、原本会超多少。
