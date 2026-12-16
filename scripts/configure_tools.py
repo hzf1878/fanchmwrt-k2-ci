@@ -126,6 +126,27 @@ ITEMS = {
                  'ip-full', 'luci-lib-jsonc', 'lua', 'jq', 'coreutils-sleep'],
         'off': [],
     },
+    'mwan3': {
+        'desc': 'MWAN3 多线负载均衡（含多拨）',
+        # 多线（多 WAN / 多拨）负载均衡与故障切换，配合 LuCI 界面。
+        # 「多拨」(syncdial) 其实是 luci-app-syncdial：用 macvlan 在 WAN 上
+        # 造虚拟网卡、各自 PPPoE，再交给 mwan3 分流。所以这个开关一并带上。
+        #
+        # 依赖来自 mwan3 Makefile 的 DEPENDS：
+        #   ip ipset iptables ip6tables iptables-mod-conntrack-extra
+        #   iptables-mod-ipopt rpcd-mod-ucode jshn
+        # 其中 ip/iptables/jshn 等固件默认已有，这里仍全列（避免依赖缺失
+        # 被 make defconfig 整行丢弃 —— 之前踩过 luci-app-store、
+        # lighttpd-mod-authn_file 两次）。
+        #
+        # 注：多拨只对有线上游（PPPoE）有意义。这台 K2 用无线中继
+        #（phy0-sta0）时 mwan3 用不上（只有一个上游），但不影响编进去。
+        'luci': ['luci-app-mwan3', 'luci-app-syncdial'],
+        'pkgs': ['mwan3', 'ipset', 'iptables',
+                 'iptables-mod-conntrack-extra', 'iptables-mod-ipopt',
+                 'kmod-macvlan', 'rpcd-mod-ucode', 'jshn'],
+        'off': [],
+    },
     'bbr': {
         'desc': 'BBR 拥塞控制',
         # kmod-tcp-bbr 提供 tcp_bbr.ko，并自带 /etc/sysctl.d/12-tcp-bbr.conf
