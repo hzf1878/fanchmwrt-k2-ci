@@ -824,6 +824,34 @@ jobs:
           chmod 644 files/usr/lib/qosmate/*.sh files/usr/lib/tc/*
           ls files/usr/lib/qosmate/ files/usr/lib/tc/ | head -20
 
+          # ---- 汉化：编译 zh_Hans 翻译成 LuCI 的 .lmo ----
+          # luci-app-qosmate 的 Makefile 没有用 luci.mk，而是自己手写 install，
+          # 所以 po/zh_Hans/qosmate.po 永远不会被编译成 lmo —— 界面全是英文。
+          # 标准 LuCI 包的翻译由 luci.mk 的 luci-i18n-<name>-<lang> 包生成：
+          #   po2lmo po/zh_Hans/qosmate.po → /usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
+          # 这里直接把它编出来放进 files/ 覆盖层。
+          # 语言后缀用 zh-cn（luci.mk 的 LUCI_LC_ALIAS 把 zh_Hans 映射成 zh-cn），
+          # 与固件里已有的 base.zh-cn.lmo 等保持一致；zh_Hans 目录里的 po
+          # 文件名是 qosmate.po —— 与 luci.mk 里 basename(notdir po) 的规则相同。
+          echo "=== 编译 zh_Hans 翻译 ==="
+          ZHPO=/tmp/qosmate-luci/po/zh_Hans/qosmate.po
+          if [ ! -f "$ZHPO" ]; then
+            echo "::warning title=找不到中文翻译::$ZHPO 不存在，qosmate 界面将保持英文"
+          else
+            # po2lmo 来自 luci-base 的 HostBuild，位于 staging_dir/host/bin
+            PO2LMO="staging_dir/host/bin/po2lmo"
+            if [ ! -x "$PO2LMO" ]; then
+              PO2LMO=$(command -v po2lmo 2>/dev/null || true)
+            fi
+            if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
+              echo "::error title=缺少 po2lmo::未找到 po2lmo，无法编译翻译"
+              exit 1
+            fi
+            install -d files/usr/lib/lua/luci/i18n
+            "$PO2LMO" "$ZHPO" files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
+            ls -la files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
+          fi
+
       - name: Load build config
         run: |
           cd openwrt
