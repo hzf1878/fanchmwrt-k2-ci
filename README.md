@@ -74,6 +74,9 @@ with_ssrplus=true, device=k2-16m      → 强制关闭 with_ssrplus 和 with_xra
 with_ttyd/wol/wifischedule/advreboot/upnp/filebrowser=true, device=k2-8m
                                        → 强制关闭（可写区仅 320KB）
 with_usb=true, device≠k2-32m         → 强制关闭（仅 k2-32m 的 DTS 启用 ehci/ohci）
+with_exfat/with_ntfs=true, with_usb≠true → 强制关闭（只对 U 盘有意义）
+with_usb=false, device=k2-8m         → 强制关闭（8M 放不下 USB 包）
+qos_engine≠none, cc_engine 含 bbr     → ::error 退出（root qdisc 只能有一个）
 ```
 
 ### 各设备功能可用性
@@ -93,10 +96,24 @@ with_usb=true, device≠k2-32m         → 强制关闭（仅 k2-32m 的 DTS 启
 | `with_filebrowser` | ❌ 强制关闭 | ✅ 可用（1KB） | ✅ 可用 |
 | `with_ftp` | ❌ 强制关闭 | ⚠️ 可用（145KB） | ✅ 可用 |
 | `with_usb` | ❌ 强制关闭 | ❌ 强制关闭 | ✅ 可用（需改装硬件） |
+| `with_exfat` | ❌（随 with_usb 关闭） | ❌（随 with_usb 关闭） | ✅ 可用 |
+| `with_ntfs` | ❌（随 with_usb 关闭） | ❌（随 with_usb 关闭） | ✅ 可用 |
+| `with_loop` | ⚠️ 不拦截，但放不下 | ✅ | ✅ |
+| `with_webdav` | ⚠️ 不拦截，但放不下（约 2MB） | ✅ | ✅ |
+| `with_mwan3` | ⚠️ 不拦截，但放不下（约 300KB） | ✅ | ✅ |
+| `with_maofan` | ⚠️ 不拦截，但放不下（约 0.5MB） | ✅ | ✅ |
+| `qos_engine` | ⚠️ 不拦截，但放不下 | ✅ | ✅ |
+| `cc_engine` | ⚠️ 不拦截，但放不下 | ✅ | ✅ |
 | `with_ssrplus` | ❌ 强制关闭 | ❌ 强制关闭（超 4.8MB） | ✅ 可用 |
 | `with_ss_full` | ❌ 强制关闭 | ❌ 强制关闭 | ✅ 可用 |
 
 图例：✅ 可用　⚠️ 可用但余量紧张　❌ 会被自动关闭
+
+> **注意**：`with_loop` / `with_webdav` / `with_mwan3` / `with_maofan` /
+> `qos_engine` / `cc_engine` 这几个是 12 月才加的，**还没写进 8M 的强制
+> 关闭列表**（那个列表只覆盖 ttyd/wol/wifischedule/advreboot/upnp/
+> filebrowser/ftp）。在 `k2-8m` 上勾它们不会报错，但 8M 可写区只有 320KB，
+> 编出来会超——要么别勾，要么等这里补上拦截。
 
 **`k2-16m` 上的降级顺序**（超限时按体积从大到小依次放弃）：
 
@@ -117,7 +134,7 @@ with_usb=true, device≠k2-32m         → 强制关闭（仅 k2-32m 的 DTS 启
 | 加 Web 终端 | — | + `with_ttyd` | + `with_ttyd` |
 | 加常用工具 | — | + `with_ttyd` + `with_wol` + `with_advreboot` | 同左 |
 | 跑 trojan | — | + `with_xray`（keep_sfe 保持默认关闭） | + `with_xray` + `with_ssrplus` |
-| 全功能 | — | 放不下 | 全部勾选约 27.9MB（分区 31.7MB，余 3.75MB） |
+| 全功能 | — | 放不下 | 全部勾选约 27.9MB（分区 31.7MB，余 3.75MB）<br>再加上 webdav(2MB)/maofan(0.5MB)/mwan3(0.3MB) 需自行确认余量 |
 
 ## 空间限制（实测数据）
 
