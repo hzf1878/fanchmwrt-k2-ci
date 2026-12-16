@@ -1,0 +1,66 @@
+# qosmate 用户 inline 分类规则（DSCP 标记）
+#
+# 由 build.yml 的 "Add QoSmate" 步骤注入到 /etc/qosmate.d/inline_dscptag.nft
+# qosmate 会把它 include 进自己的 dscptag 链（table inet qosmate），
+# 所以这里只能写「规则」，不能出现 table/chain/hook/priority 关键字
+#（校验脚本会拒绝）。
+#
+# 注意规则顺序：nftables 同一链里顺序求值，「兜底规则」(default everything
+# Bulk) 排在精确规则之前。这条规则是用户提供的原样，意图大概是
+# 先兜底分类再让精确规则覆盖；但「set dscp 后是否继续匹配并再次改写」
+# 取决于 nftables 语义，未在实机抓包验证，保留原顺序并在提交说明里记了
+# 这个疑点，等能连上路由器时用 tcpdump 核。
+#
+# 分类含义（DSCP → 优先级）：
+#   ef   (46)  最高优先：语音/ICMP/DNS/TCP SYN
+#   cs0  (0)   Web 大流量默认
+#   cs2  (16)  大文件（Web 超 1MB）
+#   cs1  (8)   超长下载（Web 超 20MB）→ 降为 Bulk
+#   cs4  (32)  小包优先
+#
+# 语法已用路由器上的 nftables 1.1.6 验证：
+#   nft --check --file 模拟 qosmate 的上下文 → 退出码 0
+
+# ICMP
+meta l4proto icmp ip dscp set ef counter
+meta l4proto icmp ip6 dscp set ef counter
+
+# default everything Bulk
+meta l4proto { tcp, udp } th dport 1-65535 ip dscp set cs1 counter
+meta l4proto { tcp, udp } th dport 1-65535 ip6 dscp set cs1 counter
+
+# TCP Header
+meta l4proto tcp tcp flags syn ct state new ip dscp set ef counter
+meta l4proto tcp tcp flags syn ct state new ip6 dscp set ef counter
+
+# Web
+meta l4proto { tcp, udp } th dport { 80, 443 } ip dscp set cs0 counter
+meta l4proto { tcp, udp } th dport { 80, 443 } ip6 dscp set cs0 counter
+meta l4proto { tcp, udp } th sport { 80, 443 } ip dscp set cs0 counter
+meta l4proto { tcp, udp } th sport { 80, 443 } ip6 dscp set cs0 counter
+
+# Down Web > 1MB set cs2
+meta l4proto  {tcp, udp} th sport {80, 443} ct bytes > 1048576 ip dscp set cs2 counter
+meta l4proto  {tcp, udp} th sport {80, 443} ct bytes > 1048576 ip6 dscp set cs2 counter
+
+# Down Web > 20MB set cs1
+meta l4proto  {tcp, udp} th sport {80, 443} ct bytes > 20971520 ip dscp set cs1 counter
+meta l4proto  {tcp, udp} th sport {80, 443} ct bytes > 20971520 ip6 dscp set cs1 counter
+
+# Up Web > 1MB set cs2
+meta l4proto  {tcp, udp} th dport {80, 443} ct bytes > 1048576 ip dscp set cs2 counter
+meta l4proto  {tcp, udp} th dport {80, 443} ct bytes > 1048576 ip6 dscp set cs2 counter
+
+# Up Web > 20MB set cs1
+meta l4proto  {tcp, udp} th dport {80, 443} ct bytes > 20971520 ip dscp set cs1 counter
+meta l4proto  {tcp, udp} th dport {80, 443} ct bytes > 20971520 ip6 dscp set cs1 counter
+
+# small packet < 64K run first
+meta l4proto { tcp, udp } ct bytes < 65536 ip dscp set cs4 counter
+meta l4proto { tcp, udp } ct bytes < 65536 ip6 dscp set cs4 counter
+
+# DNS
+meta l4proto { tcp, udp } th dport 53 ip dscp set ef counter
+meta l4proto { tcp, udp } th dport 53 ip6 dscp set ef counter
+meta l4proto { tcp, udp } th sport 53 ip dscp set ef counter
+meta l4proto { tcp, udp } th sport 53 ip6 dscp set ef counter

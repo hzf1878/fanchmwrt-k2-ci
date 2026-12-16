@@ -852,6 +852,20 @@ jobs:
             ls -la files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
           fi
 
+          # ---- 注入用户 inline 分类规则（DSCP 标记）----
+          # 规则放 /etc/qosmate.d/inline_dscptag.nft，qosmate 会把它 include 进
+          # 自己的 dscptag 链（table inet qosmate）。
+          # 这个文件是「inline rules」类型：只能是规则语句，
+          # 不能出现 table/chain/hook/priority 关键字（qosmate 的校验会拒绝）。
+          # 语法已用路由器上的 nftables 1.1.6 按 qosmate 的上下文
+          #（table inet __qosmate_sh_ctx { chain __dscptag_sh_ctx { ... } }）
+          # 跑过 nft --check，退出码 0。
+          echo "=== 注入 qosmate inline 规则 ==="
+          install -d files/etc/qosmate.d
+          cp ../patches/conditional/qosmate-inline-rules.nft files/etc/qosmate.d/inline_dscptag.nft
+          chmod 644 files/etc/qosmate.d/inline_dscptag.nft
+          wc -l files/etc/qosmate.d/inline_dscptag.nft
+
       - name: Load build config
         run: |
           cd openwrt
