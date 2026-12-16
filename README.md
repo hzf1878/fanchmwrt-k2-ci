@@ -73,7 +73,7 @@ with_ss_full=true, device≠k2-32m      → 强制关闭（7MB 放不下）
 with_ssrplus=true, device=k2-16m      → 强制关闭 with_ssrplus 和 with_xray（见空间限制）
 with_ttyd/wol/wifischedule/advreboot/upnp/filebrowser=true, device=k2-8m
                                        → 强制关闭（可写区仅 320KB）
-with_usb=true, device≠k2-32m         → 强制关闭（仅 k2-32m 的 DTS 启用 ehci/ohci）
+with_usb=true, device=k2-8m          → 强制关闭（仅 k2-16m 与 k2-32m 的 DTS 启用 ehci/ohci）
 with_exfat/with_ntfs=true, with_usb≠true → 强制关闭（只对 U 盘有意义）
 with_usb=false, device=k2-8m         → 强制关闭（8M 放不下 USB 包）
 qos_engine≠none, cc_engine 含 bbr     → ::error 退出（root qdisc 只能有一个）
@@ -95,9 +95,9 @@ qos_engine≠none, cc_engine 含 bbr     → ::error 退出（root qdisc 只能�
 | `with_upnp` | ❌ 强制关闭 | ⚠️ 可用（160KB） | ✅ 可用 |
 | `with_filebrowser` | ❌ 强制关闭 | ✅ 可用（1KB） | ✅ 可用 |
 | `with_ftp` | ❌ 强制关闭 | ⚠️ 可用（145KB） | ✅ 可用 |
-| `with_usb` | ❌ 强制关闭 | ❌ 强制关闭 | ✅ 可用（需改装硬件） |
-| `with_exfat` | ❌（随 with_usb 关闭） | ❌（随 with_usb 关闭） | ✅ 可用 |
-| `with_ntfs` | ❌（随 with_usb 关闭） | ❌（随 with_usb 关闭） | ✅ 可用 |
+| `with_usb` | ❌ 强制关闭 | ✅ 可用（需改装硬件） | ✅ 可用（需改装硬件） |
+| `with_exfat` | ❌（随 with_usb 关闭） | ✅ 可用 | ✅ 可用 |
+| `with_ntfs` | ❌（随 with_usb 关闭） | ✅ 可用 | ✅ 可用 |
 | `with_loop` | ❌ 强制关闭 | ✅ | ✅ |
 | `with_webdav` | ❌ 强制关闭（约 2MB） | ✅ | ✅ |
 | `with_mwan3` | ❌ 强制关闭（约 300KB） | ✅ | ✅ |
@@ -359,7 +359,7 @@ MT7620A 支持上限 256MB DDR2（16 位位宽）。
 | 设备树 | `mt7620a.dtsi` 里 `&ehci` / `&ohci` 默认 `status = "disabled"`，k2-32m 的 DTS 已加 `status = "okay"` |
 | 内核包 | `with_usb` 开关，带入 kmod-usb2/ohci/storage + ext4/vfat |
 
-**只有 k2-32m 的 DTS 启用了 USB**，其他设备选 `with_usb` 会被强制关闭。
+**k2-16m 与 k2-32m 的 DTS 都启用了 USB**，两者都可勾 `with_usb`；k2-8m 可写区仅 320KB，会被强制关闭。
 
 ## 刷机注意
 

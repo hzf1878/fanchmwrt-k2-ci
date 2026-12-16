@@ -90,7 +90,7 @@ on:
         default: false
         type: boolean
       with_usb:
-        description: '启用 USB 2.0（仅限已焊接 USB 口的改装机，需配合 k2-32m 的 DTS，约 1MB）'
+        description: '启用 USB 2.0（仅限已焊接 USB 口的改装机；k2-16m / k2-32m 均可，约 1MB）'
         required: true
         default: false
         type: boolean
