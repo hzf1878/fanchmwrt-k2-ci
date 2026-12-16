@@ -139,7 +139,7 @@ on:
         default: ''
         type: string
       source:
-        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
+        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)；dsa-ppe=实验分支(6.18+DSA+PPE硬件NAT，仅32M验证编译)'
         required: true
         default: 'fanchmwrt'
         type: choice
@@ -148,6 +148,7 @@ on:
           - immortalwrt
           - openwrt
           - xwrt
+          - dsa-ppe
   push:
     tags:
       - 'v*'
@@ -203,12 +204,23 @@ jobs:
               R_URL="https://github.com/x-wrt/x-wrt.git"
               R_BRANCH="master"
               ;;
+            dsa-ppe)
+              # 实验：OpenWrt main (6.18) + MT7620 DSA + HNAT v2 PPE 硬件流卸载。
+              # 上游 PR #24493(DSA，已合) + #24557(generic MediaTek Ethernet，未合)
+              # + #24515(PPE，Draft)。用作者合并后的 mt7620-ppe 分支（基 2026-09 main）。
+              R_URL="https://github.com/dormancygrace/openwrt.git"
+              R_BRANCH="mt7620-ppe"
+              ;;
             *)
               SOURCE="fanchmwrt"
               R_URL="https://github.com/fanchmwrt/fanchmwrt.git"
               R_BRANCH="fanchmwrt-25.12.6"
               ;;
           esac
+          if [ "$SOURCE" = "dsa-ppe" ] && [ "$DEVICE" != "k2-32m" ]; then
+            echo "::error title=dsa-ppe 仅支持 32M::dsa-ppe 是 6.18+DSA+PPE 实验分支，只在 k2-32m 验证编译；8M/16M 用不了。"
+            exit 1
+          fi
           echo "source=$SOURCE"
           echo "repo=$R_URL @ $R_BRANCH"
           echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
@@ -717,10 +729,20 @@ jobs:
         run: |
           cd openwrt
           cp ../patches/mt7620a_phicomm_k2-16m.dts target/linux/ramips/dts/
-          cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
-          python3 ../scripts/register_device.py
-          echo "=== registered devices ==="
-          grep -E "define Device/phicomm_k2-(16m|32m)" target/linux/ramips/image/mt7620.mk
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            echo "=== dsa-ppe：安装 DSA 版 32M 设备树 + 注册 dsa 设备 ==="
+            cp ../patches/mt7620a_phicomm_k2-32m-dsa.dts target/linux/ramips/dts/
+            python3 ../scripts/register_device.py 16m 32m-dsa
+            grep -E "define Device/phicomm_k2-(16m|32m-dsa)" target/linux/ramips/image/mt7620.mk
+            cp ../patches/dsa-ppe/02_network target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+            chmod +x target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+            grep -n "k2-32m-dsa" target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+          else
+            cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
+            python3 ../scripts/register_device.py
+            echo "=== registered devices ==="
+            grep -E "define Device/phicomm_k2-(16m|32m)" target/linux/ramips/image/mt7620.mk
+          fi
 
       - name: Add third-party feeds
         run: |
@@ -967,6 +989,13 @@ jobs:
           cd openwrt
           cp ../config/${{ steps.params.outputs.device }}.config .config
 
+          # dsa-ppe 实验：设备从 phicomm_k2-32m 换成 phicomm_k2-32m-dsa（DSA 设备）
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            sed -i "s/^CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m=y/# CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m is not set/" .config
+            echo "CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m-dsa=y" >> .config
+            echo "dsa-ppe: device -> phicomm_k2-32m-dsa"
+          fi
+
           # ccache 需要 CONFIG_DEVEL=y，否则 config CCACHE 的 "if DEVEL" 条件不成立
           # 该选项会被 defconfig 直接丢弃，ccache 完全不会生效
           sed -i '/^CONFIG_CCACHE=/d' .config
@@ -1125,6 +1154,18 @@ jobs:
             else
               echo "  fwx 组件已全部移除 ✓"
             fi
+          fi
+
+          # dsa-ppe 实验：DSA 设备树用 dsa 的包，关掉 swconfig
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            echo "=== dsa-ppe：切换为 DSA 网络栈 ==="
+            sed -i '/^CONFIG_PACKAGE_swconfig=y/d' .config
+            sed -i '/^CONFIG_DEFAULT_swconfig=y/d' .config
+            echo '# CONFIG_PACKAGE_swconfig is not set' >> .config
+            sed -i '/^CONFIG_PACKAGE_kmod-dsa=/d; /^# CONFIG_PACKAGE_kmod-dsa is not set/d' .config
+            echo 'CONFIG_PACKAGE_kmod-dsa=y' >> .config
+            echo 'CONFIG_PACKAGE_kmod-dsa-mt7620=y' >> .config
+            grep -nE 'dsa-mt7620|CONFIG_PACKAGE_swconfig' .config | head -5
           fi
 
           # 包管理器校验：25.12 起官方源只发 apk 格式（packages.adb + index.json），
@@ -1437,7 +1478,10 @@ jobs:
           echo "=== forcing CONFIG_PRINTK ==="
           for f in target/linux/generic/config-6.12 \
                    target/linux/ramips/config-6.12 \
-                   target/linux/ramips/mt7620/config-6.12; do
+                   target/linux/ramips/mt7620/config-6.12 \
+                   target/linux/generic/config-6.18 \
+                   target/linux/ramips/config-6.18 \
+                   target/linux/ramips/mt7620/config-6.18; do
             if [ -f "$f" ]; then
               sed -i '/^# CONFIG_PRINTK is not set/d' "$f"
               sed -i '/^CONFIG_PRINTK=/d' "$f"
