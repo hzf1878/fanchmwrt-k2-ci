@@ -125,7 +125,7 @@ on:
         default: false
         type: boolean
       qos_engine:
-        description: '队列管理（二选一，互相冲突只能选一个；均与 with_bbr 的 fq 互斥）。sqm=SQM/CAKE 开箱即用；qosmate=QoSmate 可按 DSCP 分类（CPU 开销更高）'
+        description: '队列管理（二选一）。sqm=SQM/CAKE 开箱即用；qosmate=QoSmate 可按 DSCP 分类（CPU 开销更高）。与 cc_engine=bbr 的 fq 互斥（跑 SQM/QoSmate 时别选 bbr 即可）'
         required: true
         default: 'none'
         type: choice
@@ -133,21 +133,16 @@ on:
           - none
           - sqm
           - qosmate
-      with_bbr:
-        description: 'BBR 拥塞控制（kmod-tcp-bbr + kmod-sched，约 60KB，抗丢包）'
+      cc_engine:
+        description: 'TCP 拥塞控制算法（三选一）。bbr=抗丢包（还需 with_bbr 的 tcp-fq 才能完整 pacing）；hybla=高延迟链路优化；scalable=高带宽大窗口优化'
         required: true
-        default: false
-        type: boolean
-      with_hybla:
-        description: 'Hybla 拥塞控制（kmod-tcp-hybla，约 30KB，高延迟/卫星链路优化）'
-        required: true
-        default: false
-        type: boolean
-      with_scalable:
-        description: 'Scalable 拥塞控制（kmod-tcp-scalable，约 30KB，高带宽大窗口优化）'
-        required: true
-        default: false
-        type: boolean
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - bbr
+          - hybla
+          - scalable
       source:
         description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
         required: true
@@ -315,19 +310,26 @@ jobs:
           if [ -z "$QOS_ENGINE" ]; then QOS_ENGINE="none"; fi
           echo "qos_engine=$QOS_ENGINE"
 
+          # 拥塞控制算法（三选一）：bbr / hybla / scalable / none。
+          CC_ENGINE="${{ github.event.inputs.cc_engine }}"
+          if [ -z "$CC_ENGINE" ]; then CC_ENGINE="none"; fi
+          echo "cc_engine=$CC_ENGINE"
+
+          WITH_BBR="false"; WITH_HYBLA="false"; WITH_SCALABLE="false"
+          case "$CC_ENGINE" in
+            bbr)      WITH_BBR="true" ;;
+            hybla)    WITH_HYBLA="true" ;;
+            scalable) WITH_SCALABLE="true" ;;
+          esac
+
           # qosmate 和 SQM 都接管接口 root qdisc（cake/hfsc/htb），互斥。
-          # 两者也和 with_bbr 的 tcp-fq 脚本互斥（那个写 root fq）。
-          if [ "$QOS_ENGINE" != "none" ] && [ "${{ github.event.inputs.with_bbr }}" = "true" ]; then
-            echo "::error title=qos_engine 与 with_bbr 冲突::$QOS_ENGINE 要接管接口 root qdisc，BBR 配套的 fq 也要写 root qdisc，只能有一个。用 SQM/QoSmate 时不要勾 with_bbr（它们自带 pacing）。"
+          # 选 bbr 时还会额外挂 root fq（tcp-fq 脚本），也和它们冲突。
+          # hybla / scalable 只改拥塞控制算法（sysctl），不碰 qdisc，可与
+          # SQM/QoSmate 共存。
+          if [ "$QOS_ENGINE" != "none" ] && [ "$WITH_BBR" = "true" ]; then
+            echo "::error title=qos_engine 与 bbr 冲突::$QOS_ENGINE 要接管接口 root qdisc，BBR 配套的 fq 也要写 root qdisc，只能有一个。用 SQM/QoSmate 时把 cc_engine 换成 hybla/scalable/none（BBR 算法的 pacing 由 CAKE 提供）。"
             exit 1
           fi
-
-          WITH_BBR="${{ github.event.inputs.with_bbr }}"
-          if [ -z "$WITH_BBR" ]; then WITH_BBR="false"; fi
-          WITH_HYBLA="${{ github.event.inputs.with_hybla }}"
-          if [ -z "$WITH_HYBLA" ]; then WITH_HYBLA="false"; fi
-          WITH_SCALABLE="${{ github.event.inputs.with_scalable }}"
-          if [ -z "$WITH_SCALABLE" ]; then WITH_SCALABLE="false"; fi
           echo "tcp_cc: bbr=$WITH_BBR hybla=$WITH_HYBLA scalable=$WITH_SCALABLE"
 
           # USB 需要 DTS 启用 &ehci / &ohci。
@@ -516,6 +518,7 @@ jobs:
           echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
           echo "with_hybla=$WITH_HYBLA" >> "$GITHUB_OUTPUT"
           echo "with_scalable=$WITH_SCALABLE" >> "$GITHUB_OUTPUT"
+          echo "cc_engine=$CC_ENGINE" >> "$GITHUB_OUTPUT"
 
           echo "Device        : $DEVICE"
           echo "Config hash   : $CFG_HASH"
