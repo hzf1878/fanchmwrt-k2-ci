@@ -1,7 +1,8 @@
-#!/bin/sh
+#!/bin/sh /etc/rc.common
 
-# START/STOP 必须在文件靠前位置定义，否则 rc.common 的 enable
-# 无法据此创建 /etc/rc.d 软链接（实测放在注释之后会失败）。
+# 注意：第一行必须是 "#!/bin/sh /etc/rc.common"（不是 #!/bin/sh）。
+# 缺少 /etc/rc.common 时脚本只定义函数、没有任何入口调用，
+# /etc/init.d/tcp-fq start 会静默无效果（这个坑实际踩过）。
 START=99
 STOP=10
 # BBR 配套：给上网接口挂 fq 调度器做 pacing
@@ -31,7 +32,9 @@ list_interfaces() {
     for dev in /sys/class/net/*; do
         name=$(basename "$dev")
         case "$name" in
-            lo|br-*|docker*|veth*|tun*|tap*|wg*|ifb*) continue ;;
+            lo|br-*|docker*|veth*|tun*|tap*|wg*|ifb*|teql*) continue ;;
+            # teql* 是 TEQL 虚拟负载均衡设备；wireguard 的 wg*、
+            # docker 的 veth*、IFB 都是非物理接口，不需要 fq。
         esac
         # 必须有对应的 qdisc 节点，否则是纯虚拟接口
         [ -d "/sys/class/net/$name/queues" ] || continue
