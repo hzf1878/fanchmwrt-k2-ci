@@ -119,6 +119,11 @@ on:
         required: true
         default: false
         type: boolean
+      with_sqm:
+        description: 'SQM 智能队列管理（CAKE，约 1MB）。解决 bufferbloat。与 with_bbr 的 fq 互斥，同时勾选会报错'
+        required: true
+        default: false
+        type: boolean
       with_bbr:
         description: 'BBR 拥塞控制（kmod-tcp-bbr + kmod-sched，约 60KB，抗丢包）'
         required: true
@@ -293,6 +298,16 @@ jobs:
           if [ -z "$WITH_MAOFAN" ]; then WITH_MAOFAN="false"; fi
 
           # TCP 拥塞控制：三个独立勾选框，可任意组合
+          WITH_SQM="${{ github.event.inputs.with_sqm }}"
+          if [ -z "$WITH_SQM" ]; then WITH_SQM="false"; fi
+
+          # SQM 与 BBR 的 fq 互斥：两者都改接口的 root qdisc，只能一个生效。
+          if [ "$WITH_SQM" = "true" ] && [ "${{ github.event.inputs.with_bbr }}" = "true" ]; then
+            echo "::error title=with_sqm 与 with_bbr 冲突::SQM 要用 cake 接管 root qdisc，BBR 配套的 fq 也要写 root qdisc，两者只能有一个。请只勾一个（用 SQM 时 BBR 不需要 fq，CAKE 自带 pacing）。"
+            exit 1
+          fi
+          echo "sqm=$WITH_SQM"
+
           WITH_BBR="${{ github.event.inputs.with_bbr }}"
           if [ -z "$WITH_BBR" ]; then WITH_BBR="false"; fi
           WITH_HYBLA="${{ github.event.inputs.with_hybla }}"
@@ -482,6 +497,7 @@ jobs:
           echo "with_loop=$WITH_LOOP" >> "$GITHUB_OUTPUT"
           echo "with_webdav=$WITH_WEBDAV" >> "$GITHUB_OUTPUT"
           echo "with_maofan=$WITH_MAOFAN" >> "$GITHUB_OUTPUT"
+          echo "with_sqm=$WITH_SQM" >> "$GITHUB_OUTPUT"
           echo "with_bbr=$WITH_BBR" >> "$GITHUB_OUTPUT"
           echo "with_hybla=$WITH_HYBLA" >> "$GITHUB_OUTPUT"
           echo "with_scalable=$WITH_SCALABLE" >> "$GITHUB_OUTPUT"
@@ -840,6 +856,7 @@ jobs:
           echo "=== TCP 拥塞控制算法（三个独立勾选框）==="
           for cc in bbr hybla scalable; do
             case "$cc" in
+              sqm)      VAL="${{ steps.params.outputs.with_sqm }}" ;;
               bbr)      VAL="${{ steps.params.outputs.with_bbr }}" ;;
               hybla)    VAL="${{ steps.params.outputs.with_hybla }}" ;;
               scalable) VAL="${{ steps.params.outputs.with_scalable }}" ;;
@@ -966,7 +983,8 @@ jobs:
           for p in luci-app-ttyd luci-app-wol luci-app-wifischedule \
                    luci-app-advanced-reboot luci-app-upnp luci-app-filebrowser \
                    luci-theme-maofan luci-app-maofan maofan-data maofan-stun \
-                   lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file lighttpd-mod-alias; do
+                   lighttpd lighttpd-mod-webdav lighttpd-mod-auth lighttpd-mod-authn_file lighttpd-mod-alias \
+                   sqm-scripts luci-app-sqm kmod-sched-cake kmod-ifb; do
             if grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
               echo "  $p = ON"
             fi

@@ -86,6 +86,26 @@ ITEMS = {
         'pkgs': ['kmod-loop', 'losetup'],
         'off': [],
     },
+    'sqm': {
+        'desc': 'SQM 智能队列管理（CAKE）',
+        # 解决 bufferbloat（下行跑满时延迟飙升）。和 QoS 不同，它不分类
+        # 流量，只按连接流公平排队 + 主动控延迟，配置只要填上下行带宽。
+        #
+        # 依赖（sqm-scripts Makefile 的 DEPENDS）：
+        #   +tc +ip +kmod-sched-cake +kmod-ifb +iptables +iptables-mod-ipopt
+        # 其中 tc/ip 由固件里的 tc-tiny / ip-tiny 提供，kmod-sched-cake
+        # 和 kmod-ifb 在 with_bbr 时已经编入（kmod-sched 带的 sch_fq）。
+        # 这里显式列出可见的依赖包，避免 defconfig 因依赖缺失静默丢包
+        #（#77 的 luci-app-store 和 #79 的 lighttpd-mod-authn_file 都栽在这）。
+        #
+        # 注意：SQM 会接管接口的 root qdisc，和 with_bbr 的 fq 互斥 ——
+        # 两者的 tcp-fq 脚本都写 root qdisc，只能有一个生效。
+        # 同时勾选时由 build.yml 里的检查拦截并给出提示。
+        'luci': ['luci-app-sqm'],
+        'pkgs': ['sqm-scripts', 'kmod-sched-cake', 'kmod-ifb',
+                 'iptables', 'iptables-mod-ipopt'],
+        'off': [],
+    },
     'bbr': {
         'desc': 'BBR 拥塞控制',
         # kmod-tcp-bbr 提供 tcp_bbr.ko，并自带 /etc/sysctl.d/12-tcp-bbr.conf
