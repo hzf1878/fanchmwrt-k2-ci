@@ -942,62 +942,11 @@ jobs:
           chmod 644 files/usr/lib/qosmate/*.sh files/usr/lib/tc/*
           ls files/usr/lib/qosmate/ files/usr/lib/tc/ | head -20
 
-          # ---- 汉化：编译 zh_Hans 翻译成 LuCI 的 .lmo ----
-          # luci-app-qosmate 的 Makefile 没有用 luci.mk，而是自己手写 install，
-          # 所以 po/zh_Hans/qosmate.po 永远不会被编译成 lmo —— 界面全是英文。
-          # 标准 LuCI 包的翻译由 luci.mk 的 luci-i18n-<name>-<lang> 包生成：
-          #   po2lmo po/zh_Hans/qosmate.po → /usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
-          # 这里直接把它编出来放进 files/ 覆盖层。
-          # 语言后缀用 zh-cn（luci.mk 的 LUCI_LC_ALIAS 把 zh_Hans 映射成 zh-cn），
-          # 与固件里已有的 base.zh-cn.lmo 等保持一致；zh_Hans 目录里的 po
-          # 文件名是 qosmate.po —— 与 luci.mk 里 basename(notdir po) 的规则相同。
-          echo "=== 编译 zh_Hans 翻译 ==="
-          ZHPO=/tmp/qosmate-luci/po/zh_Hans/qosmate.po
-          if [ ! -f "$ZHPO" ]; then
-            echo "::warning title=找不到中文翻译::$ZHPO 不存在，qosmate 界面将保持英文"
-          else
-            # po2lmo 是 luci-base 的 HostBuild 产物，装在 staging_dir/hostpkg/bin/po2lmo
-            # （STAGING_DIR_HOSTPKG），不是 staging_dir/host/bin。干净源码树里这一步
-            # 还没编过 luci，所以现场从顶层 make 编译它。
-            PO2LMO=""
-            for cand in staging_dir/hostpkg/bin/po2lmo staging_dir/host/bin/po2lmo; do
-              if [ -x "$cand" ]; then PO2LMO="$cand"; break; fi
-            done
-            if [ -z "$PO2LMO" ]; then
-              PO2LMO=$(command -v po2lmo 2>/dev/null || true)
-            fi
-            if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
-              echo "=== po2lmo 不存在，现场编译 luci-base 的 host 工具 ==="
-              LUCI_BASE=""
-              for d in package/feeds/luci/luci-base feeds/luci/luci-base; do
-                if [ -f "$d/Makefile" ]; then LUCI_BASE="$d"; break; fi
-              done
-              if [ -n "$LUCI_BASE" ]; then
-                # 必须从 openwrt 顶层 make 才能拿到 TOPDIR；不能 -C 进 luci-base
-                make "$LUCI_BASE/compile" -j1 2>&1 | tail -25 || true
-              else
-                echo "未找到 luci-base Makefile（feeds/luci 未就绪？）"
-                ls -d package/feeds/luci/luci-base feeds/luci/luci-base 2>/dev/null || true
-              fi
-              for cand in staging_dir/hostpkg/bin/po2lmo staging_dir/host/bin/po2lmo; do
-                if [ -x "$cand" ]; then PO2LMO="$cand"; break; fi
-              done
-              if [ -z "$PO2LMO" ]; then
-                PO2LMO=$(command -v po2lmo 2>/dev/null || true)
-              fi
-              echo "--- 现场查找结果 ---"
-              ls -la staging_dir/hostpkg/bin/ 2>/dev/null | grep -i po2lmo || echo "hostpkg/bin 无 po2lmo"
-              ls -la staging_dir/host/stamp/.luci-base_installed staging_dir/hostpkg/stamp/.luci-base_installed 2>/dev/null || true
-            fi
-            if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
-              echo "::error title=缺少 po2lmo::现场编译 luci-base 后仍未找到 po2lmo，无法编译翻译"
-              exit 1
-            fi
-            echo "po2lmo: $PO2LMO"
-            install -d files/usr/lib/lua/luci/i18n
-            "$PO2LMO" "$ZHPO" files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
-            ls -la files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
-          fi
+          # ---- 汉化（zh_Hans -> .lmo）不再在这里做 ----
+          # 这一步在 Load build config 之前，此时 openwrt 树还没有 .config，
+          # 任何 make package/... 都会在 toplevel.mk 的 .config 目标上直接失败（#96：
+          # toplevel.mk:95 .config Error 2）。po2lmo 的查找/现场编译挪到
+          # Load build config 里 make defconfig 之后执行。
 
           # ---- 注入用户 inline 分类规则（DSCP 标记）----
           # 规则放 /etc/qosmate.d/inline_dscptag.nft，qosmate 会把它 include 进
@@ -1319,6 +1268,59 @@ jobs:
           echo "=== 上面若出现 ON，说明它会被编入固件 ==="
 
           ccache --version | head -1
+
+          # ---- qosmate 汉化：编译 zh_Hans 翻译成 .lmo ----
+          # luci-app-qosmate 的 Makefile 没用 luci.mk，po/zh_Hans/qosmate.po 不会
+          # 被编成 lmo。这里手动做：先用 staging_dir/hostpkg/bin/po2lmo（luci-base
+          # HostBuild 的产物，装在 HOSTPKG 不是 host），没有就从 openwrt 顶层
+          # make luci-base/compile 现场编出来——必须在这时做（.config 已 defconfig
+          # 完成），Add QoSmate 步骤里跑 make 会因为还没有 .config 而直接失败。
+          if [ "${{ steps.params.outputs.qos_engine }}" = "qosmate" ]; then
+            ZHPO="/tmp/qosmate-luci/po/zh_Hans/qosmate.po"
+            if [ ! -f "$ZHPO" ]; then
+              ZHPO=$(find /tmp/qosmate-luci -name qosmate.po 2>/dev/null | head -1)
+            fi
+            if [ -z "$ZHPO" ] || [ ! -f "$ZHPO" ]; then
+              echo "::warning title=找不到中文翻译::qosmate 界面将保持英文"
+            else
+              PO2LMO=""
+              for cand in staging_dir/hostpkg/bin/po2lmo staging_dir/host/bin/po2lmo; do
+                if [ -x "$cand" ]; then PO2LMO="$cand"; break; fi
+              done
+              if [ -z "$PO2LMO" ]; then
+                PO2LMO=$(command -v po2lmo 2>/dev/null || true)
+              fi
+              if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
+                echo "=== po2lmo 不存在，现场编译 luci-base ==="
+                LUCI_BASE=""
+                for d in package/feeds/luci/luci-base feeds/luci/luci-base; do
+                  if [ -f "$d/Makefile" ]; then LUCI_BASE="$d"; break; fi
+                done
+                if [ -n "$LUCI_BASE" ]; then
+                  make "$LUCI_BASE/compile" -j1 2>&1 | tail -25 || true
+                else
+                  echo "未找到 luci-base Makefile"
+                  ls -d package/feeds/luci/luci-base feeds/luci/luci-base 2>/dev/null || true
+                fi
+                for cand in staging_dir/hostpkg/bin/po2lmo staging_dir/host/bin/po2lmo; do
+                  if [ -x "$cand" ]; then PO2LMO="$cand"; break; fi
+                done
+                if [ -z "$PO2LMO" ]; then
+                  PO2LMO=$(command -v po2lmo 2>/dev/null || true)
+                fi
+                ls -la staging_dir/hostpkg/bin/ 2>/dev/null | grep -i po2lmo || echo "hostpkg/bin 无 po2lmo"
+              fi
+              if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
+                echo "::warning title=缺少 po2lmo::仍找不到 po2lmo，跳过汉化（界面英文）"
+              else
+                echo "po2lmo: $PO2LMO"
+                install -d files/usr/lib/lua/luci/i18n
+                "$PO2LMO" "$ZHPO" files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
+                ls -la files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
+              fi
+            fi
+          fi
+
 
       - name: Download package sources
         run: |
