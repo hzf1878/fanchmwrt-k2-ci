@@ -934,16 +934,35 @@ jobs:
           if [ ! -f "$ZHPO" ]; then
             echo "::warning title=找不到中文翻译::$ZHPO 不存在，qosmate 界面将保持英文"
           else
-            # po2lmo 来自 luci-base 的 HostBuild，位于 staging_dir/host/bin
+            # po2lmo 来自 luci-base 的 HostBuild，正常要等 Compile firmware 阶段
+            # 的 make 才会编到 staging_dir/host/bin。干净源码树（如 immortalwrt）
+            # 里这一步它还不存在，所以现场调 host-compile 把它编出来。
             PO2LMO="staging_dir/host/bin/po2lmo"
             if [ ! -x "$PO2LMO" ]; then
               PO2LMO=$(command -v po2lmo 2>/dev/null || true)
             fi
             if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
-              echo "::error title=缺少 po2lmo::未找到 po2lmo，无法编译翻译"
+              echo "=== po2lmo 不存在，现场编译 luci-base host 工具 ==="
+              LUCI_BASE=""
+              for d in feeds/luci/luci-base package/feeds/luci/luci-base; do
+                if [ -f "$d/Makefile" ]; then LUCI_BASE="$d"; break; fi
+              done
+              if [ -n "$LUCI_BASE" ]; then
+                make -C "$LUCI_BASE" host-compile -j1 2>&1 | tail -15 || true
+              else
+                echo "未找到 luci-base Makefile（feeds/luci 未就绪？）"
+                ls -d feeds/luci* package/feeds/luci* 2>/dev/null || true
+              fi
+              PO2LMO="staging_dir/host/bin/po2lmo"
+              if [ ! -x "$PO2LMO" ]; then
+                PO2LMO=$(command -v po2lmo 2>/dev/null || true)
+              fi
+              ls -la staging_dir/host/bin 2>/dev/null | head -20 || true
+            fi
+            if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
+              echo "::error title=缺少 po2lmo::现场 host-compile 后仍未找到 po2lmo，无法编译翻译"
               exit 1
             fi
-            install -d files/usr/lib/lua/luci/i18n
             "$PO2LMO" "$ZHPO" files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
             ls -la files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
           fi
