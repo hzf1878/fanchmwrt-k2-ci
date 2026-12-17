@@ -1,0 +1,60 @@
+#!/bin/sh
+# dsa-ppe 兜底初始化（仅当 board.d 没能生成配置时生效）
+#
+# 背景：这个板子用新的 DTB 板名 phicomm,k2-32m-dsa，有多个 board.d 脚本
+# 没有对应分支 / 依赖链（eth0、wlan）在启动早期可能还没就绪，导致
+# /etc/board.json 或 /etc/config/network 生成失败 —— 现象是能开机但
+# LAN 不通、无 WiFi。这里在 uci-defaults 阶段兜底写一份最小可用配置。
+
+BOARD=$(cat /tmp/sysinfo/board_name 2>/dev/null)
+[ "$BOARD" = "phicomm,k2-32m-dsa" ] || exit 0
+
+# ---------- network 兜底 ----------
+if [ ! -s /etc/config/network ]; then
+    logger -t dsa-ppe-fallback "generating fallback /etc/config/network"
+
+    uci -q batch <<-UCI
+		delete network.lan
+		set network.lan=interface
+		set network.lan.device='br-lan'
+		set network.lan.proto='static'
+		set network.lan.ipaddr='192.168.1.1'
+		set network.lan.netmask='255.255.255.0'
+		delete network.wan
+		set network.wan=interface
+		set network.wan.device='ethwan'
+		set network.wan.proto='dhcp'
+		delete network.@device[-1]
+		add network device
+		set network.@device[-1].name='br-lan'
+		set network.@device[-1].type='bridge'
+		add_list network.@device[-1].ports='lan1'
+		add_list network.@device[-1].ports='lan2'
+		add_list network.@device[-1].ports='lan3'
+		add_list network.@device[-1].ports='lan4'
+	UCI
+    uci commit network
+fi
+
+# ---------- wireless 兜底 ----------
+if [ ! -s /etc/config/wireless ]; then
+    logger -t dsa-ppe-fallback "generating fallback /etc/config/wireless"
+    # 两片无线：板载 2.4G (phy0) + MT76x2 5G (phy1)
+    for i in 0 1; do
+        uci -q batch <<-UCI
+			set wireless.radio$i=wifi-device
+			set wireless.radio$i.type='mac80211'
+			set wireless.radio$i.channel='1'
+			set wireless.radio$i.disabled='0'
+			set wireless.default_radio$i=wifi-iface
+			set wireless.default_radio$i.device='radio$i'
+			set wireless.default_radio$i.network='lan'
+			set wireless.default_radio$i.mode='ap'
+			set wireless.default_radio$i.ssid='K2-DSA-$i'
+			set wireless.default_radio$i.encryption='none'
+		UCI
+        done
+    uci commit wireless
+fi
+
+exit 0

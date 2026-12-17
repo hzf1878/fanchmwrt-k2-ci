@@ -737,6 +737,19 @@ jobs:
             cp ../patches/dsa-ppe/02_network target/linux/ramips/mt7620/base-files/etc/board.d/02_network
             chmod +x target/linux/ramips/mt7620/base-files/etc/board.d/02_network
             grep -n "k2-32m-dsa" target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+            # 01_leds / 03_gpio_switches 没有 phicomm,k2-32m-dsa 分支（板名是新 DTB 的），
+            # 补一个最小分支；同时放 99 uci-defaults 兜底脚本，万一 board.d 没生成
+            # /etc/config/network、/etc/config/wireless（#92 刷入后能开机但无网无 WiFi），
+            # 开机时 uci-defaults 直接写一份最小可用配置。
+            # 01_leds 只在现有 case 里追加 k2-32m-dsa 分支（不覆盖整个文件，别的板子保留）
+            if ! grep -q 'phicomm,k2-32m-dsa)' target/linux/ramips/mt7620/base-files/etc/board.d/01_leds; then
+              sed -i '/^zbtlink,zbt-we2026)$/i\phicomm,k2-32m-dsa)\n\tucidef_set_led_netdev "wan" "WAN" "blue:wan" "eth0"\n\tucidef_set_led_netdev "lan" "LAN" "blue:lan" "eth0"\n\t;;' target/linux/ramips/mt7620/base-files/etc/board.d/01_leds
+            fi
+            grep -n 'k2-32m-dsa' target/linux/ramips/mt7620/base-files/etc/board.d/01_leds
+            install -d files/etc/uci-defaults
+            cp ../patches/dsa-ppe/99-dsa-ppe-fallback files/etc/uci-defaults/99-dsa-ppe-fallback
+            chmod 755 files/etc/uci-defaults/99-dsa-ppe-fallback
+            ls -la files/etc/uci-defaults/99-dsa-ppe-fallback
           else
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
             python3 ../scripts/register_device.py

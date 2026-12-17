@@ -1,0 +1,19 @@
+
+
+. /lib/functions/leds.sh
+. /lib/functions/uci-defaults.sh
+
+board=$(board_name)
+
+board_config_update
+
+case $board in
+phicomm,k2-32m-dsa)
+	ucidef_set_led_netdev "wan" "WAN" "blue:wan" "eth0"
+	ucidef_set_led_netdev "lan" "LAN" "blue:lan" "eth0"
+	;;
+esac
+
+board_config_flush
+
+exit 0
