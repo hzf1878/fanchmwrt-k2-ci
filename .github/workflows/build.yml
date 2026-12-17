@@ -985,6 +985,7 @@ jobs:
               echo "::error title=缺少 po2lmo::现场 host-compile 后仍未找到 po2lmo，无法编译翻译"
               exit 1
             fi
+            install -d files/usr/lib/lua/luci/i18n
             "$PO2LMO" "$ZHPO" files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
             ls -la files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
           fi
