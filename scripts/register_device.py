@@ -39,6 +39,22 @@ endef
 TARGET_DEVICES += phicomm_k2-32m
 
 """,
+    # dsa-ppe 实验用：32M + DSA/PPE。和上面的 32m 是同一个机器，但网络栈是
+    # swconfig→DSA 转换过的，配置不兼容，所以用独立的设备名和镜像名。
+    '32m-dsa': """define Device/phicomm_k2-32m-dsa
+  SOC := mt7620a
+  IMAGE_SIZE := 32448k
+  DEVICE_VENDOR := Phicomm
+  DEVICE_MODEL := K2
+  DEVICE_VARIANT:= 32M flash mod (DSA+PPE exp)
+  DEVICE_PACKAGES := kmod-mt76x2 kmod-dsa-mt7620 -swconfig
+  DEVICE_COMPAT_VERSION := 1.1
+  DEVICE_COMPAT_MESSAGE := Config cannot be migrated from swconfig to DSA
+  SUPPORTED_DEVICES += phicomm,k2-32m-dsa psg1218 psg1218a phicomm,psg1218a
+endef
+TARGET_DEVICES += phicomm_k2-32m-dsa
+
+""",
 }
 
 ANCHOR = 'define Device/phicomm_k2-v22.4'
