@@ -139,7 +139,7 @@ on:
         default: ''
         type: string
       source:
-        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)'
+        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)；dsa-ppe=实验分支(6.18+DSA+PPE硬件NAT，仅32M验证编译)'
         required: true
         default: 'fanchmwrt'
         type: choice
@@ -148,6 +148,7 @@ on:
           - immortalwrt
           - openwrt
           - xwrt
+          - dsa-ppe
   push:
     tags:
       - 'v*'
@@ -203,12 +204,23 @@ jobs:
               R_URL="https://github.com/x-wrt/x-wrt.git"
               R_BRANCH="master"
               ;;
+            dsa-ppe)
+              # 实验：OpenWrt main (6.18) + MT7620 DSA + HNAT v2 PPE 硬件流卸载。
+              # 上游 PR #24493(DSA，已合) + #24557(generic MediaTek Ethernet，未合)
+              # + #24515(PPE，Draft)。用作者合并后的 mt7620-ppe 分支（基 2026-09 main）。
+              R_URL="https://github.com/dormancygrace/openwrt.git"
+              R_BRANCH="mt7620-ppe"
+              ;;
             *)
               SOURCE="fanchmwrt"
               R_URL="https://github.com/fanchmwrt/fanchmwrt.git"
               R_BRANCH="fanchmwrt-25.12.6"
               ;;
           esac
+          if [ "$SOURCE" = "dsa-ppe" ] && [ "$DEVICE" != "k2-32m" ]; then
+            echo "::error title=dsa-ppe 仅支持 32M::dsa-ppe 是 6.18+DSA+PPE 实验分支，只在 k2-32m 验证编译；8M/16M 用不了。"
+            exit 1
+          fi
           echo "source=$SOURCE"
           echo "repo=$R_URL @ $R_BRANCH"
           echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
@@ -717,10 +729,20 @@ jobs:
         run: |
           cd openwrt
           cp ../patches/mt7620a_phicomm_k2-16m.dts target/linux/ramips/dts/
-          cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
-          python3 ../scripts/register_device.py
-          echo "=== registered devices ==="
-          grep -E "define Device/phicomm_k2-(16m|32m)" target/linux/ramips/image/mt7620.mk
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            echo "=== dsa-ppe：安装 DSA 版 32M 设备树 + 注册 dsa 设备 ==="
+            cp ../patches/mt7620a_phicomm_k2-32m-dsa.dts target/linux/ramips/dts/
+            python3 ../scripts/register_device.py 16m 32m-dsa
+            grep -E "define Device/phicomm_k2-(16m|32m-dsa)" target/linux/ramips/image/mt7620.mk
+            cp ../patches/dsa-ppe/02_network target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+            chmod +x target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+            grep -n "k2-32m-dsa" target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+          else
+            cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
+            python3 ../scripts/register_device.py
+            echo "=== registered devices ==="
+            grep -E "define Device/phicomm_k2-(16m|32m)" target/linux/ramips/image/mt7620.mk
+          fi
 
       - name: Add third-party feeds
         run: |
@@ -934,35 +956,45 @@ jobs:
           if [ ! -f "$ZHPO" ]; then
             echo "::warning title=找不到中文翻译::$ZHPO 不存在，qosmate 界面将保持英文"
           else
-            # po2lmo 来自 luci-base 的 HostBuild，正常要等 Compile firmware 阶段
-            # 的 make 才会编到 staging_dir/host/bin。干净源码树（如 immortalwrt）
-            # 里这一步它还不存在，所以现场调 host-compile 把它编出来。
-            PO2LMO="staging_dir/host/bin/po2lmo"
-            if [ ! -x "$PO2LMO" ]; then
+            # po2lmo 是 luci-base 的 HostBuild 产物，装在 staging_dir/hostpkg/bin/po2lmo
+            # （STAGING_DIR_HOSTPKG），不是 staging_dir/host/bin。干净源码树里这一步
+            # 还没编过 luci，所以现场从顶层 make 编译它。
+            PO2LMO=""
+            for cand in staging_dir/hostpkg/bin/po2lmo staging_dir/host/bin/po2lmo; do
+              if [ -x "$cand" ]; then PO2LMO="$cand"; break; fi
+            done
+            if [ -z "$PO2LMO" ]; then
               PO2LMO=$(command -v po2lmo 2>/dev/null || true)
             fi
             if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
-              echo "=== po2lmo 不存在，现场编译 luci-base host 工具 ==="
+              echo "=== po2lmo 不存在，现场编译 luci-base 的 host 工具 ==="
               LUCI_BASE=""
-              for d in feeds/luci/luci-base package/feeds/luci/luci-base; do
+              for d in package/feeds/luci/luci-base feeds/luci/luci-base; do
                 if [ -f "$d/Makefile" ]; then LUCI_BASE="$d"; break; fi
               done
               if [ -n "$LUCI_BASE" ]; then
-                make -C "$LUCI_BASE" host-compile -j1 2>&1 | tail -15 || true
+                # 必须从 openwrt 顶层 make 才能拿到 TOPDIR；不能 -C 进 luci-base
+                make "$LUCI_BASE/compile" -j1 2>&1 | tail -25 || true
               else
                 echo "未找到 luci-base Makefile（feeds/luci 未就绪？）"
-                ls -d feeds/luci* package/feeds/luci* 2>/dev/null || true
+                ls -d package/feeds/luci/luci-base feeds/luci/luci-base 2>/dev/null || true
               fi
-              PO2LMO="staging_dir/host/bin/po2lmo"
-              if [ ! -x "$PO2LMO" ]; then
+              for cand in staging_dir/hostpkg/bin/po2lmo staging_dir/host/bin/po2lmo; do
+                if [ -x "$cand" ]; then PO2LMO="$cand"; break; fi
+              done
+              if [ -z "$PO2LMO" ]; then
                 PO2LMO=$(command -v po2lmo 2>/dev/null || true)
               fi
-              ls -la staging_dir/host/bin 2>/dev/null | head -20 || true
+              echo "--- 现场查找结果 ---"
+              ls -la staging_dir/hostpkg/bin/ 2>/dev/null | grep -i po2lmo || echo "hostpkg/bin 无 po2lmo"
+              ls -la staging_dir/host/stamp/.luci-base_installed staging_dir/hostpkg/stamp/.luci-base_installed 2>/dev/null || true
             fi
             if [ -z "$PO2LMO" ] || [ ! -x "$PO2LMO" ]; then
-              echo "::error title=缺少 po2lmo::现场 host-compile 后仍未找到 po2lmo，无法编译翻译"
+              echo "::error title=缺少 po2lmo::现场编译 luci-base 后仍未找到 po2lmo，无法编译翻译"
               exit 1
             fi
+            echo "po2lmo: $PO2LMO"
+            install -d files/usr/lib/lua/luci/i18n
             "$PO2LMO" "$ZHPO" files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
             ls -la files/usr/lib/lua/luci/i18n/qosmate.zh-cn.lmo
           fi
@@ -985,6 +1017,14 @@ jobs:
         run: |
           cd openwrt
           cp ../config/${{ steps.params.outputs.device }}.config .config
+
+          # dsa-ppe 实验：设备从 phicomm_k2-32m 换成 phicomm_k2-32m-dsa（DSA 设备）
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            sed -i "s/^CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m=y/# CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m is not set/" .config
+            echo "CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m-dsa=y" >> .config
+            sed -i 's|^CONFIG_TARGET_PROFILE="DEVICE_phicomm_k2-32m"|CONFIG_TARGET_PROFILE="DEVICE_phicomm_k2-32m-dsa"|' .config
+            echo "dsa-ppe: device -> phicomm_k2-32m-dsa"
+          fi
 
           # ccache 需要 CONFIG_DEVEL=y，否则 config CCACHE 的 "if DEVEL" 条件不成立
           # 该选项会被 defconfig 直接丢弃，ccache 完全不会生效
@@ -1146,6 +1186,18 @@ jobs:
             fi
           fi
 
+          # dsa-ppe 实验：DSA 设备树用 dsa 的包，关掉 swconfig
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            echo "=== dsa-ppe：切换为 DSA 网络栈 ==="
+            sed -i '/^CONFIG_PACKAGE_swconfig=y/d' .config
+            sed -i '/^CONFIG_DEFAULT_swconfig=y/d' .config
+            echo '# CONFIG_PACKAGE_swconfig is not set' >> .config
+            sed -i '/^CONFIG_PACKAGE_kmod-dsa=/d; /^# CONFIG_PACKAGE_kmod-dsa is not set/d' .config
+            echo 'CONFIG_PACKAGE_kmod-dsa=y' >> .config
+            echo 'CONFIG_PACKAGE_kmod-dsa-mt7620=y' >> .config
+            grep -nE 'dsa-mt7620|CONFIG_PACKAGE_swconfig' .config | head -5
+          fi
+
           # 包管理器校验：25.12 起官方源只发 apk 格式（packages.adb + index.json），
           # 不再提供 .ipk 和 Packages.gz。固件必须带 apk，否则装不了任何软件包。
           echo "=== 包管理器校验 ==="
@@ -1178,6 +1230,17 @@ jobs:
           fi
 
           make defconfig
+
+          # dsa-ppe 实验：defconfig 可能把 dsa 包丢掉（依赖解析），再断言一次
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            for p in kmod-dsa kmod-dsa-mt7620; do
+              if ! grep -qE "^CONFIG_PACKAGE_$p=y" .config; then
+                echo "::warning title=dsa-ppe 包被 defconfig 丢弃::$p 未进入 .config，手动补上"
+                echo "CONFIG_PACKAGE_$p=y" >> .config
+              fi
+            done
+            grep -nE 'dsa-mt7620|CONFIG_PACKAGE_swconfig' .config | head -5
+          fi
 
           # defconfig 会按 Kconfig 默认值重排，可能把 USE_APK 改回去，
           # 这里再验一次，确保最终 .config 里真的是 apk 模式。
@@ -1456,7 +1519,10 @@ jobs:
           echo "=== forcing CONFIG_PRINTK ==="
           for f in target/linux/generic/config-6.12 \
                    target/linux/ramips/config-6.12 \
-                   target/linux/ramips/mt7620/config-6.12; do
+                   target/linux/ramips/mt7620/config-6.12 \
+                   target/linux/generic/config-6.18 \
+                   target/linux/ramips/config-6.18 \
+                   target/linux/ramips/mt7620/config-6.18; do
             if [ -f "$f" ]; then
               sed -i '/^# CONFIG_PRINTK is not set/d' "$f"
               sed -i '/^CONFIG_PRINTK=/d' "$f"
