@@ -124,7 +124,9 @@ ITEMS = {
                  'kmod-sched', 'kmod-veth', 'kmod-netem', 'kmod-sched-ctinfo',
                  'kmod-sched-red', 'kmod-sched-cake', 'kmod-ifb', 'tc-full',
                  'ip-full', 'luci-lib-jsonc', 'lua', 'jq', 'coreutils-sleep'],
-        'off': [],
+        # tc-full 与固件默认的 tc-tiny 互斥（apk: tc-full conflicts tc-tiny），
+        # 不显式关掉 tc-tiny 会在 package/install 阶段整包安装失败（#97）。 
+        'off': ['tc-tiny'],
     },
     'mwan3': {
         'desc': 'MWAN3 多线负载均衡（含多拨）',
