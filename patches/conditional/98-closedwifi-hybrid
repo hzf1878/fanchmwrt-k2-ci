@@ -1,0 +1,27 @@
+#!/bin/sh
+# 混合 WiFi：2.4G 用开源 mt76（hostapd/wpad 管 wlan0）、5G 用 MTK 闭源 mt7612（mtkwifi 管 rai0）
+#
+# 原理：
+#   - 开源 2.4G: mt7603e/mt76 (mac80211) -> wlan0，/etc/config/wireless 里的 radio0 占位
+#   - 闭源 5G:  mt7612.ko -> rai0，由 MTK 脚本 (mtkwifi/uci2dat) 起，不走 hostapd
+# 所以：wireless 配置只留给 2.4G（radio0）；5G 的 rai0 由 mtkwifi 单独启动。
+# 这里只做一次性设置：把 wireless 里 5G 对应的 radio 标记 disabled，避免 hostapd 抢。
+
+if [ -f /etc/config/wireless ]; then
+    # 找到 5G 的 radio（radio1 / hwmode 11a），禁用它，避免 hostapd 去起 wlan1
+    for r in radio1; do
+        uci -q get wireless.$r >/dev/null 2>&1 && {
+            uci -q set wireless.$r.disabled='1'
+            uci -q commit wireless
+        }
+    done
+fi
+
+# 闭源驱动加载（mt7612.ko 的 AUTOLOAD 会 probe，但这里显式一次保险）
+grep -q mt7612 /proc/modules 2>/dev/null || modprobe mt7612 2>/dev/null || true
+# 闭源 5G 接口由 mtkwifi 起（若插件安装了）
+if [ -x /sbin/mtkwifi ]; then
+    /sbin/mtkwifi start 2>/dev/null || true
+fi
+
+exit 0
