@@ -139,7 +139,7 @@ on:
         default: ''
         type: string
       source:
-        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)；dsa-ppe=实验分支(6.18+DSA+PPE硬件NAT，仅32M验证编译)'
+        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)；dsa-ppe=实验分支(6.18+DSA+PPE硬件NAT，仅32M验证编译)；lede=coolsnowwolf/lede（6.18，含K2/MT7620 swconfig 老架构）'
         required: true
         default: 'fanchmwrt'
         type: choice
@@ -149,6 +149,7 @@ on:
           - openwrt
           - xwrt
           - dsa-ppe
+          - lede
   push:
     tags:
       - 'v*'
@@ -210,6 +211,13 @@ jobs:
               # + #24515(PPE，Draft)。用作者合并后的 mt7620-ppe 分支（基 2026-09 main）。
               R_URL="https://github.com/dormancygrace/openwrt.git"
               R_BRANCH="mt7620-ppe"
+              ;;
+            lede)
+              # coolsnowwolf/lede：6.18 内核，MT7620/K2 走旧的 ralink-eth + swconfig
+              # 架构（config-6.18 里 NET_RALINK_MT7620=y）；有 K2 的 v22.4/v22.5 DTS。
+              # 无 #24557/#24515 的 DSA+PPE 改动（有 gsw_mt7620_dsa.c 文件但未启用）。
+              R_URL="https://github.com/coolsnowwolf/lede.git"
+              R_BRANCH="master"
               ;;
             *)
               SOURCE="fanchmwrt"
