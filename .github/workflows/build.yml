@@ -139,7 +139,7 @@ on:
         default: ''
         type: string
       source:
-        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)；dsa-ppe=实验分支(6.18+DSA+PPE硬件NAT，仅32M验证编译)；lede=coolsnowwolf/lede（6.18，含K2/MT7620 swconfig 老架构）'
+        description: '源码来源 fanchmwrt=厂商功能版(带fwx)；immortalwrt=ImmortalWrt官方openwrt-25.12；openwrt=OpenWrt官方v25.12；xwrt=X-WRT官方26.10(源码分支master)；dsa-ppe=实验分支(6.18+DSA+PPE硬件NAT，仅32M验证编译)；lede=coolsnowwolf/lede（6.18，含K2/MT7620 swconfig 老架构）；openwrt1907-closedwifi=OpenWrt 19.07(4.14内核)+Nossiac 闭源 WiFi（仅实验）'
         required: true
         default: 'fanchmwrt'
         type: choice
@@ -150,6 +150,7 @@ on:
           - xwrt
           - dsa-ppe
           - lede
+          - openwrt1907-closedwifi
   push:
     tags:
       - 'v*'
@@ -218,6 +219,12 @@ jobs:
               # 无 #24557/#24515 的 DSA+PPE 改动（有 gsw_mt7620_dsa.c 文件但未启用）。
               R_URL="https://github.com/coolsnowwolf/lede.git"
               R_BRANCH="master"
+              ;;
+            openwrt1907-closedwifi)
+              # 实验：只为跑 Nossiac 闭源 MTK WiFi 驱动（下载的是 4.14 内核的预编译 .ko）。
+              # 需要 4.14 内核的 OpenWrt，所以用 19.07 分支（KERNEL_PATCHVER=4.14）。
+              R_URL="https://github.com/openwrt/openwrt.git"
+              R_BRANCH="openwrt-19.07"
               ;;
             *)
               SOURCE="fanchmwrt"
@@ -724,6 +731,8 @@ jobs:
             cp ../patches/dsa-ppe/02_network target/linux/ramips/mt7620/base-files/etc/board.d/02_network
             chmod +x target/linux/ramips/mt7620/base-files/etc/board.d/02_network
             grep -n "k2-32m-dsa" target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+          elif [ "${{ steps.params.outputs.source }}" = "openwrt1907-closedwifi" ]; then
+            echo "=== closedwifi：19.07 用 register_k2_1907.py（在 Load build config 里做）==="
           else
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
             python3 ../scripts/register_device.py
@@ -734,6 +743,14 @@ jobs:
       - name: Add third-party feeds
         run: |
           cd openwrt
+          if [ "${{ steps.params.outputs.source }}" = "openwrt1907-closedwifi" ]; then
+            # Nossiac 的闭源 MTK WiFi 驱动 feed。它按 kernel 版本下载预编译 .ko：
+            #   <chip>-for-mt7620-linux-4.14.167.ko 等（nossiac.com/download/mtk-wifi-ko/）
+            # 19.07 分支内核 4.14，所以能对上；6.12/6.18 没有对应 .ko，配不上。
+            echo "src-git mtk https://github.com/Nossiac/mtk-openwrt-feeds;master" >> feeds.conf.default
+            echo "=== feeds.conf.default (closedwifi) ==="
+            cat feeds.conf.default
+          fi
           if [ "${{ steps.params.outputs.with_ssrplus }}" = "true" ]; then
             # xray-core 由 openwrt/packages 提供，helloworld 里的同名包会造成冲突
             # 只取其 luci-app-ssr-plus 及必要依赖，剔除其自带的 xray-core
@@ -749,6 +766,9 @@ jobs:
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          if [ "${{ steps.params.outputs.source }}" = "openwrt1907-closedwifi" ]; then
+            ./scripts/feeds install -a -p mtk || echo "mtk feed install 失败"
+          fi
 
           # rust 宿主工具链：feeds/packages/lang/rust/Makefile 里硬编码了
           # --set=llvm.download-ci-llvm=true，但同时用 x.py --ci false 编译，
@@ -953,6 +973,37 @@ jobs:
         run: |
           cd openwrt
           cp ../config/${{ steps.params.outputs.device }}.config .config
+
+          # ---- 闭源 WiFi 实验（openwrt1907-closedwifi）----
+          # 这是一条独立的 19.07(4.14内核) 分支，config 用不了我们那份 25.12 的
+          # fanchmwrt .config（USE_APK/新包全不认）。这里只做一个最小可用配置：
+          #   target ramips/mt7620 + phicomm_k2-32m 设备 + 闭源 mtk 驱动 + luci。
+          # 其余选项（xray/sqm/qosmate/...）在此源下不参与。
+          if [ "${{ steps.params.outputs.source }}" = "openwrt1907-closedwifi" ]; then
+            echo "=== closedwifi 实验：生成 19.07 最小 .config ==="
+            if [ "${{ steps.params.outputs.device }}" != "k2-32m" ]; then
+              echo "::error title=closedwifi 仅 32M::openwrt1907-closedwifi 实验只在 k2-32m 上做（分区表/设备需 32M）。"
+              exit 1
+            fi
+            cat > .config <<'CFGEOF'
+            CONFIG_TARGET_ramips=y
+            CONFIG_TARGET_ramips_mt7620=y
+            CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m=y
+            CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m_DEVICE_PACKAGES="luci"
+            CONFIG_PACKAGE_mt7612=y
+            # 注：mt7620(2.4G 内建射频) 的闭源 .ko 在 nossiac 下载站不存在（只有 mt7603/7610/7612/7615），
+            # 所以 2.4G 这一半装不了；5G 的 MT7612E 用 mt7612-for-mt7620-linux-4.14.167.ko。
+          CFGEOF
+            python3 ../scripts/register_k2_1907.py
+            # 19.07 的 DTS 命名是老的 MT7620A_PHICOMM_K2-32M（大写）；把我们的 dts 拷过去
+            cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/MT7620A_PHICOMM_K2-32M.dts
+            # 19.07 的 DTS 语法：老的 include 风格，直接复用 fanchmwrt 的 32m dts 需检查 include 文件是否存在
+            ls target/linux/ramips/dts/ | grep -i "k2x" || true
+            # 19.07 没有 apk/USE_APK、没有 fwx/sqm/qosmate 那套 config；后面的步骤对
+            # 这个源全部不适用，所以写完 .config 就结束本 step（跳过 defconfig 前的校验）。
+            echo "closedwifi: .config written, skip rest of Load build config"
+            exit 0
+          fi
 
           # dsa-ppe 实验：设备从 phicomm_k2-32m 换成 phicomm_k2-32m-dsa（DSA 设备）
           if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
@@ -1336,6 +1387,7 @@ jobs:
       # 同理。这里在编译前用 -mod=mod 让 go 自己补齐依赖，
       # 并把缺失的模块真正下载进缓存。
       - name: Fix Go module cache (xray-core)
+        if: steps.params.outputs.source != 'openwrt1907-closedwifi'
         run: |
           cd openwrt
           XRAY=feeds/packages/net/xray-core
