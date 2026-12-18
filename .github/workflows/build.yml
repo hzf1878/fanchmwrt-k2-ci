@@ -222,9 +222,11 @@ jobs:
               ;;
             openwrt1907-closedwifi)
               # 实验：只为跑 Nossiac 闭源 MTK WiFi 驱动（下载的是 4.14 内核的预编译 .ko）。
-              # 需要 4.14 内核的 OpenWrt，所以用 19.07 分支（KERNEL_PATCHVER=4.14）。
+              # 必须是 4.14.167 —— 这是 nossiac 下载站里 4.14 的最高版本，.ko 的 vermagic
+              # 要跟内核对上。openwrt-19.07 分支现在是 4.14.275（对不上），tag v19.07.1
+              # 正好是 4.14.167：include/kernel-version.mk → LINUX_VERSION-4.14 = .167。
               R_URL="https://github.com/openwrt/openwrt.git"
-              R_BRANCH="openwrt-19.07"
+              R_BRANCH="v19.07.1"
               ;;
             *)
               SOURCE="fanchmwrt"
