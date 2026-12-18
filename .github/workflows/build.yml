@@ -624,27 +624,6 @@ jobs:
           echo "with_scalable=$WITH_SCALABLE" >> "$GITHUB_OUTPUT"
           echo "cc_engine=$CC_OK" >> "$GITHUB_OUTPUT"
 
-          echo "Device        : $DEVICE"
-          echo "Config hash   : $CFG_HASH"
-          echo "use_cache     : $USE_CACHE"
-          echo "use_dl        : $([ "$USE_CACHE" = "true" ] && echo true || echo false)"
-          echo "use_ccache    : $USE_CCACHE"
-          echo "with_xray     : $WITH_XRAY"
-          echo "with_ssrplus  : $WITH_SSRPLUS"
-          echo "with_ss_full  : $WITH_SS_FULL"
-          echo "keep_sfe      : $KEEP_SFE"
-          echo "with_hnat     : $WITH_HNAT"
-          echo "with_ttyd     : $WITH_TTYD"
-          echo "with_wol      : $WITH_WOL"
-          echo "with_wifischedule : $WITH_WIFISCHEDULE"
-          echo "with_advreboot: $WITH_ADVREBOOT"
-          echo "with_upnp     : $WITH_UPNP"
-          echo "with_filebrowser : $WITH_FILEBROWSER"
-          echo "with_ftp      : $WITH_FTP"
-          echo "with_usb      : $WITH_USB"
-          echo "with_exfat    : $WITH_EXFAT"
-          echo "with_ntfs     : $WITH_NTFS"
-
       - name: Free disk space
         run: |
           # 注意：不能整目录删 $AGENT_TOOLSDIRECTORY（= /opt/hostedtoolcache）。
