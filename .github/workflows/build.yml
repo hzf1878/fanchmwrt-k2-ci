@@ -1502,6 +1502,28 @@ jobs:
         run: |
           cd openwrt
 
+          # dsa-ppe：2.4G 是 MT7620 SoC 内建 wmac，mt7603e.ko 的 soc 部分请求固件
+          # mt7628_e1.bin / mt7628_e2.bin。但 kmod-mt7603 的 install 只在
+          # CONFIG_TARGET_ramips_mt76x8 时装这两个名字，mt7620 目标装的是
+          # mt7603_e1/e2.bin（外挂 MT7603E 用的），少了内建 wmac 要的固件。
+          # 从 mt76 源码（dl 解包后 build_dir 里）找，拷进 files/ 覆盖层。
+          if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
+            echo "=== dsa-ppe：补 mt7628_e1/e2 固件 ==="
+            for f in mt7628_e1.bin mt7628_e2.bin; do
+              if [ ! -f files/lib/firmware/$f ]; then
+                SRCF=$(find build_dir -path '*mt76*/firmware/$f' 2>/dev/null | head -1)
+                if [ -n "$SRCF" ]; then
+                  install -d files/lib/firmware
+                  cp "$SRCF" files/lib/firmware/$f
+                  echo "  copied $SRCF -> files/lib/firmware/$f"
+                else
+                  echo "  ::warning::$f 未找到（mt76 源码还没解包？看看包名是否为 mt76-2026.09.01）"
+                fi
+              fi
+            done
+            ls -la files/lib/firmware/ 2>/dev/null | grep -i mt7628 || true
+          fi
+
           # 强制重建 rootfs 与镜像，避免 build_dir 残留导致镜像字节不变
           rm -rf build_dir/target-*/root-*/
           rm -rf build_dir/target-*/linux-*/root.squashfs*
