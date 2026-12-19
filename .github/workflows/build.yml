@@ -743,6 +743,12 @@ jobs:
             echo "=== registered devices ==="
             grep -E "define Device/phicomm_k2-(16m|32m)" target/linux/ramips/image/mt7620.mk
           fi
+          # lede(6.18 老代码)：ar8216.c 的 memset 触发 fortify -Werror=attribute-warning
+          # （drivers/net/phy/ar8216.o 编译失败，见 #104）。用官方 main 的 struct_group 写法修。
+          if [ "${{ steps.params.outputs.source }}" = "lede" ]; then
+            echo "=== lede: 修 ar8216 fortify 告警 ==="
+            python3 ../scripts/fix_ar8216_lede.py || true
+          fi
 
       - name: Add third-party feeds
         run: |
