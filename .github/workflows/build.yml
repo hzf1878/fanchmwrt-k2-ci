@@ -740,6 +740,11 @@ jobs:
             # 用 __maybe_unused 包一层，编译行为不变（运行时不受影响）。
             cp ../patches/lede/990-nf_conntrack_ecache-unused.patch target/linux/generic/hack-6.18/
             ls -la target/linux/generic/hack-6.18/990-nf_conntrack_ecache-unused.patch
+            # lede 的 02_network 只认 phicomm,k2-v22.4/v22.5，没有我们 DTS 的
+            # phicomm,k2-32m/k2-16m 板名 -> 刷完网络 switch lan/wan 都不配（#107 检查发现）。
+            echo "=== lede: 给 02_network 补 k2-32m/k2-16m 分支 ==="
+            python3 ../scripts/fix_k2_board_lede.py || true
+            grep -n "phicomm,k2-32m" target/linux/ramips/mt7620/base-files/etc/board.d/02_network || true
           fi
 
       - name: Add third-party feeds
