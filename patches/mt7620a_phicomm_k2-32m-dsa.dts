@@ -101,6 +101,9 @@
 
 
 &wmac {
+	/* 6.18 的 mt76 驱动 of_wmac_match 只认 mediatek,mt7628-wmac；
+	 * mt7620a.dtsi 里 wmac 写的是 ralink,rt7620-wifi/rt2880-wifi，2.4G 不会 probe */
+	compatible = "mediatek,mt7628-wmac";
 	pinctrl-names = "default", "pa_gpio";
 	pinctrl-0 = <&pa_pins>;
 	pinctrl-1 = <&pa_gpio_pins>;
