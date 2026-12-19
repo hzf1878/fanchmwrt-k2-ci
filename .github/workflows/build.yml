@@ -758,6 +758,11 @@ jobs:
             echo "=== lede: 给 02_network 补 k2-32m/k2-16m 分支 ==="
             python3 ../scripts/fix_k2_board_lede.py || true
             grep -n "phicomm,k2-32m" target/linux/ramips/mt7620/base-files/etc/board.d/02_network || true
+            # lede 的 kmod-mt7603 install 只在 mt76x8 时装 mt7628_e1/e2 固件，
+            # MT7620 的 2.4G 内建 wmac 会 request_firmware 这两个 -> 缺固件 probe 失败。
+            echo "=== lede: mt7603 install 补 mt7628_e1/e2 固件 ==="
+            python3 ../scripts/fix_mt7603_fw.py || true
+            grep -n -A12 "KernelPackage/mt7603/install" package/kernel/mt76/Makefile | head -16
           fi
 
       - name: Add third-party feeds
