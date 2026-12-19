@@ -735,6 +735,12 @@ jobs:
             grep -n "k2-32m-dsa" target/linux/ramips/mt7620/base-files/etc/board.d/02_network
           elif [ "${{ steps.params.outputs.source }}" = "openwrt1907-closedwifi" ]; then
             echo "=== closedwifi：19.07 用 register_k2_1907.py（在 Load build config 里做）==="
+            # 19.07 的 prereq-build.mk 只认 gcc 4.x-9.x 和 Python 2（#109 的
+            # "Please install the GNU C Compiler 4.8 or later" / "Python 2.x"）。
+            # runner 上是新 gcc、没 Python 2，放宽 gcc 正则并去掉 Python 2 检查。
+            echo "=== closedwifi：放宽 19.07 prereq 检查 ==="
+            python3 ../scripts/fix_1907_prereq.py || true
+            grep -n "dumpversion | grep" include/prereq-build.mk | head -5
           else
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
             python3 ../scripts/register_device.py
