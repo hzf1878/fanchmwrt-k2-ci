@@ -1527,22 +1527,13 @@ jobs:
           # mt7628_e1.bin / mt7628_e2.bin。但 kmod-mt7603 的 install 只在
           # CONFIG_TARGET_ramips_mt76x8 时装这两个名字，mt7620 目标装的是
           # mt7603_e1/e2.bin（外挂 MT7603E 用的），少了内建 wmac 要的固件。
-          # 从 mt76 源码（dl 解包后 build_dir 里）找，拷进 files/ 覆盖层。
+          # #103 曾用 find 拷进 files/ 覆盖层，但 $f 在单引号里不展开、且 files/
+          # 覆盖层没进 rootfs，没生效。现在直接改 package/kernel/mt76/Makefile
+          # 的 mt7603 install，无条件多装 mt7628_e1/e2（幂等）。
           if [ "${{ steps.params.outputs.source }}" = "dsa-ppe" ]; then
-            echo "=== dsa-ppe：补 mt7628_e1/e2 固件 ==="
-            for f in mt7628_e1.bin mt7628_e2.bin; do
-              if [ ! -f files/lib/firmware/$f ]; then
-                SRCF=$(find build_dir -path '*mt76*/firmware/$f' 2>/dev/null | head -1)
-                if [ -n "$SRCF" ]; then
-                  install -d files/lib/firmware
-                  cp "$SRCF" files/lib/firmware/$f
-                  echo "  copied $SRCF -> files/lib/firmware/$f"
-                else
-                  echo "  ::warning::$f 未找到（mt76 源码还没解包？看看包名是否为 mt76-2026.09.01）"
-                fi
-              fi
-            done
-            ls -la files/lib/firmware/ 2>/dev/null | grep -i mt7628 || true
+            echo "=== dsa-ppe：mt7603 install 补 mt7628_e1/e2 固件 ==="
+            python3 ../scripts/fix_mt7603_fw.py || true
+            grep -n -A12 "KernelPackage/mt7603/install" package/kernel/mt76/Makefile | head -16
           fi
 
           # 强制重建 rootfs 与镜像，避免 build_dir 残留导致镜像字节不变
