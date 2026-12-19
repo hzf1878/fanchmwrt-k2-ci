@@ -748,6 +748,11 @@ jobs:
           if [ "${{ steps.params.outputs.source }}" = "lede" ]; then
             echo "=== lede: 修 ar8216 fortify 告警 ==="
             python3 ../scripts/fix_ar8216_lede.py || true
+            # lede 的 952 hack 在 NF_CONNTRACK_CHAIN_EVENTS=y 下把两个 static 帮手
+            # 变成 unused（nf_conntrack_ecache.c:179/130，见 #106）。
+            # 用 __maybe_unused 包一层，编译行为不变（运行时不受影响）。
+            cp ../patches/lede/990-nf_conntrack_ecache-unused.patch target/linux/generic/hack-6.18/
+            ls -la target/linux/generic/hack-6.18/990-nf_conntrack_ecache-unused.patch
           fi
 
       - name: Add third-party feeds
