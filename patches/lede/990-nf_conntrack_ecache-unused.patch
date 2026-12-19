@@ -1,19 +1,27 @@
 From: fanchmwrt-ci <fanchmwrt-ci@users.noreply.github.com>
-Subject: net: netfilter: silence unused warnings in nf_conntrack_ecache.c with CHAIN_EVENTS
+Subject: net: netfilter: silence unused-function warnings with CHAIN_EVENTS
 
-lede 的 952-add-net-conntrack-events-support-multiple-registrant 补丁在
-CONFIG_NF_CONNTRACK_CHAIN_EVENTS=y 时新增了 chain 版本的
-nf_conntrack_eventmask_report()/nf_ct_deliver_cached_events()，但旧的
-static 帮手 __nf_conntrack_eventmask_report() 和
-nf_ct_ecache_tstamp_refresh() 仍被编译，且只有非 chain 分支调用它们，
-于是 gcc 报 -Werror=unused-function（#106 的 nf_conntrack_ecache.c:179/130）。
+lede 自带 fullconenat-nft / fullconenat 两个内核模块包在 KCONFIG 里
+强制 CONFIG_NF_CONNTRACK_CHAIN_EVENTS=y（本仓库的配置里
+kmod-nft-fullcone=y 就会选中它）。
 
-给这两个 static 函数标 __maybe_unused，无论 CONFIG_NF_CONNTRACK_CHAIN_EVENTS
-开或关都能正常编译，运行时行为不变。
+lede 的 952-add-net-conntrack-events-support-multiple-registrant.patch 在
+CHAIN_EVENTS=y 时用 chain 版本的 nf_conntrack_eventmask_report() /
+nf_ct_deliver_cached_events() 取代了旧实现，但：
+  net/netfilter/nf_conntrack_ecache.c 的两个 static 帮手
+    __nf_conntrack_eventmask_report()
+    nf_ct_ecache_tstamp_refresh()
+  只在 #else（非 chain）分支里被调用；
+  net/netfilter/nf_conntrack_netlink.c 的 ctnetlink_expect_event()
+  只在 #else 的 ctnl_notifier.exp_event 里被引用。
+gcc 于是报 -Werror=unused-function（#106：
+nf_conntrack_ecache.c:179 与 :130）。
 
+给这三处补 __maybe_unused，CHAIN_EVENTS 开或关都能编译，
+运行时行为不变。
 --- a/net/netfilter/nf_conntrack_ecache.c
 +++ b/net/netfilter/nf_conntrack_ecache.c
-@@ -127,7 +127,7 @@ static void ecache_work(struct work_struct *work)
+@@ -127,7 +127,7 @@
  		schedule_delayed_work(&cnet->ecache.dwork, delay);
  }
  
@@ -22,7 +30,7 @@ nf_ct_ecache_tstamp_refresh() 仍被编译，且只有非 chain 分支调用它�
  					   const u32 events,
  					   const u32 missed,
  					   const struct nf_ct_event *item)
-@@ -165,7 +165,7 @@ static int __nf_conntrack_eventmask_report(struct nf_conntrack_ecache *e,
+@@ -165,7 +165,7 @@
  	return ret;
  }
  
@@ -31,3 +39,14 @@ nf_ct_ecache_tstamp_refresh() 仍被编译，且只有非 chain 分支调用它�
  {
  #ifdef CONFIG_NF_CONNTRACK_TIMESTAMP
  	if (local64_read(&e->timestamp))
+--- a/net/netfilter/nf_conntrack_netlink.c
++++ b/net/netfilter/nf_conntrack_netlink.c
+@@ -3110,7 +3110,7 @@
+ }
+ 
+ #ifdef CONFIG_NF_CONNTRACK_EVENTS
+-static int
++static __maybe_unused int
+ ctnetlink_expect_event(unsigned int events, const struct nf_exp_event *item)
+ {
+ 	struct nf_conntrack_expect *exp = item->exp;
