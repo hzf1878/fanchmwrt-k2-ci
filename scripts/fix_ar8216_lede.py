@@ -8,6 +8,11 @@
         -Werror=attribute-warning: call to '__write_overflow_field'
     内核编译直接失败。
 
+背景（#105）：
+    drivers/net/phy/ar8327.c:187 的 `/* fallthrough */` 注释（在 case 2 末尾）
+    在 6.18 gcc 下不被识别，触发 -Werror=implicit-fallthrough=。
+    官方 openwrt master 已把它改成 `fallthrough;` 语句。本脚本同样改掉。
+
 上游 openwrt main 已修：把 struct ar8xxx_priv 里 “reset 时清零”的那批字段用
 struct_group(ar8xxx_priv_volatile, ...) 包起来，然后把 memset 改成对
 priv->ar8xxx_priv_volatile 做。本脚本把这两处改法搬过来（幂等）。
@@ -62,6 +67,10 @@ OLD_C = ("\tmemset(&priv->vlan, 0, sizeof(struct ar8xxx_priv) -\n"
          "\t\toffsetof(struct ar8xxx_priv, vlan));\n")
 NEW_C = "\tmemset(&priv->ar8xxx_priv_volatile, 0, sizeof(priv->ar8xxx_priv_volatile));\n"
 
+A = 'target/linux/generic/files/drivers/net/phy/ar8327.c'
+OLD_A = '\t\t/* fallthrough */\n'
+NEW_A = '\t\tfallthrough;\n'
+
 
 def main() -> int:
     ok = True
@@ -87,6 +96,18 @@ def main() -> int:
         print('  ar8216.c: memset -> ar8xxx_priv_volatile')
     else:
         print('  ar8216.c: 找不到锚点（lede 版本变了？），跳过', file=sys.stderr)
+        ok = False
+
+    with open(A, encoding='utf-8') as fh:
+        a = fh.read()
+    if '\t\tfallthrough;\n' in a:
+        print('  ar8327.c: already patched')
+    elif OLD_A in a:
+        with open(A, 'w', encoding='utf-8') as fh:
+            fh.write(a.replace(OLD_A, NEW_A, 1))
+        print('  ar8327.c: /* fallthrough */ -> fallthrough;')
+    else:
+        print('  ar8327.c: 找不到锚点（lede 版本变了？），跳过', file=sys.stderr)
         ok = False
 
     return 0 if ok else 1
