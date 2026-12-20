@@ -750,6 +750,15 @@ jobs:
             # 否则之后 make download 发现 .config-package.in 比 .packageinfo 新就不重建。
             echo "=== closedwifi：修 19.07 package-metadata.pl + K2 板级支持 ==="
             python3 ../scripts/fix_1907_k2.py
+            # #114：host 工具 m4-1.4.18 在 runner 的 glibc(>=2.34) 上编不过：
+            #   c-stack.c:55:26: error: missing binary operator before token "("
+            #     #elif HAVE_LIBSIGSEGV && SIGSTKSZ < 16384
+            # glibc 2.34 起 SIGSTKSZ 是 sysconf(_SC_SIGSTKSZ)（不是常量表达式）。
+            # 把 patch 放进 tools/m4/patches/（OpenWrt 会自动应用），把 SIGSTKSZ 钉回 16384。
+            echo "=== closedwifi：补 m4 的 glibc 2.34 SIGSTKSZ 补丁 ==="
+            mkdir -p tools/m4/patches
+            cp ../patches/m4-020-glibc-2.34-sigstksz.patch tools/m4/patches/020-glibc-2.34-sigstksz.patch
+            ls -la tools/m4/patches/
           else
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
             python3 ../scripts/register_device.py
