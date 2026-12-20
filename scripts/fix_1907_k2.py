@@ -348,12 +348,49 @@ def fix_ramips_sh() -> int:
     return 0
 
 
+
+def fix_mklibs_cxxstd() -> int:
+    """19.07 的 host 工具 mklibs (C++ 动态异常规范) 在 g++>=11 默认 C++17 下编不过。
+
+    #114 后续：Compile firmware 到 tools/mklibs 时
+      src/mklibs-readelf/elf.hpp:52:56: error: ISO C++17 does not allow
+        dynamic exception specifications
+        const section &get_section(unsigned int i) const throw (std::out_of_range)
+    mklibs 0.1.35 用 `throw (std::bad_alloc)` 这类 C++98 写法；g++ 11 起默认
+    -std=gnu++17，直接报错。
+
+    修：给 tools/mklibs/Makefile 加 HOST_CXXFLAGS += -std=gnu++14（幂等）。
+    """
+    f = 'tools/mklibs/Makefile'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    if '-std=gnu++14' in s:
+        print('  mklibs: HOST_CXXFLAGS 已是修复态')
+        return 0
+    anchor = 'include $(INCLUDE_DIR)/host-build.mk'
+    if anchor not in s:
+        print('  mklibs: 未找到 host-build.mk 锚点')
+        return 0
+    s = s.replace(anchor,
+                  '# 19.07 mklibs 0.1.35 用 C++98 动态异常规范（throw (...)）；'
+                  'g++>=11 默认 C++17 不允许\n'
+                  'HOST_CXXFLAGS += -std=gnu++14\n'
+                  '\n' + anchor, 1)
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(s)
+    print('  mklibs: HOST_CXXFLAGS += -std=gnu++14')
+    return 1
+
 def main() -> int:
     print('=== fix_1907_k2：19.07 package-metadata 前缀 bug + K2 32M 板级支持 ===')
     patch_package_metadata()
     fix_dts()
     fix_board_network()
     fix_ramips_sh()
+    fix_mklibs_cxxstd()
     print('=== fix_1907_k2 done ===')
     return 0
 
