@@ -368,7 +368,7 @@ def fix_mklibs_cxxstd() -> int:
     with open(f, encoding='utf-8') as fh:
         s = fh.read()
     if '-std=gnu++14' in s:
-        print('  mklibs: HOST_CXXFLAGS 已是修复态')
+        print('  mklibs: CXXFLAGS -std=gnu++14 已是修复态')
         return 0
     anchor = 'include $(INCLUDE_DIR)/host-build.mk'
     if anchor not in s:
@@ -376,12 +376,16 @@ def fix_mklibs_cxxstd() -> int:
         return 0
     s = s.replace(anchor,
                   '# 19.07 mklibs 0.1.35 用 C++98 动态异常规范（throw (...)）；'
-                  'g++>=11 默认 C++17 不允许\n'
-                  'HOST_CXXFLAGS += -std=gnu++14\n'
+                  'g++>=11 默认 C++17 不允许。\n'
+                  '# 注意：HOST_CXXFLAGS 没用 —— 19.07 的 host-build.mk 把它当环境变量传'
+                  '（$(HOST_MAKE_VARS) 在 $(MAKE) 前面），会被 automake 生成的 Makefile '
+                  '里的 CXXFLAGS 覆盖；\n'
+                  '# 必须用 HOST_MAKE_FLAGS（是命令行参数，优先级最高）。\n'
+                  'HOST_MAKE_FLAGS += CXXFLAGS="$(HOST_CFLAGS) -std=gnu++14"\n'
                   '\n' + anchor, 1)
     with open(f, 'w', encoding='utf-8') as fh:
         fh.write(s)
-    print('  mklibs: HOST_CXXFLAGS += -std=gnu++14')
+    print('  mklibs: HOST_MAKE_FLAGS += CXXFLAGS="-O2 -std=gnu++14"')
     return 1
 
 def main() -> int:
