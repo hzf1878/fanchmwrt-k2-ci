@@ -1002,7 +1002,15 @@ jobs:
               echo "::error title=closedwifi 仅 32M::openwrt1907-closedwifi 实验只在 k2-32m 上做（分区表/设备需 32M）。"
               exit 1
             fi
+            # 注意：YAML 的块标量会把每行开头的缩进空格算进内容，heredoc 里的
+            # 每行都会变成「           CONFIG_xxx=y」（行首空格），kconfig 报
+            #   config:N:warning: unexpected data:   CONFIG_TARGET_ramips=y
+            # 所以写完后再把行首空白去掉（sed）。
+            # 另外手写 .config 必须带 CONFIG_HAVE_DOT_CONFIG=y，否则 19.07 的
+            # toplevel.mk:97 的 .config 目标会走 menuconfig（无 tty → Error opening
+            # terminal: unknown）而不是正常继续。
             cat > .config <<'CFGEOF'
+            CONFIG_HAVE_DOT_CONFIG=y
             CONFIG_TARGET_ramips=y
             CONFIG_TARGET_ramips_mt7620=y
             CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m=y
@@ -1014,6 +1022,9 @@ jobs:
             # 注：mt7620(2.4G 内建射频) 的闭源 .ko 在 nossiac 下载站不存在（只有 mt7603/7610/7612/7615），
             # 所以 2.4G 用开源 mt76；5G 的 MT7612E 用闭源 mt7612-for-mt7620-linux-4.14.167.ko。
           CFGEOF
+            # 去掉 YAML 块缩进带来的行首空格（含 # 注释行；kconfig 不认带前导空格的配置行）
+            sed -i 's/^[ \t]*//' .config
+            grep -n '^CONFIG_' .config | head -20
             python3 ../scripts/register_k2_1907.py
             # 19.07 的 DTS 命名是老的 MT7620A_PHICOMM_K2-32M（大写）；把我们的 dts 拷过去
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/MT7620A_PHICOMM_K2-32M.dts
