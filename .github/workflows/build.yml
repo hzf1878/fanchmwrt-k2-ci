@@ -765,14 +765,17 @@ jobs:
             #     (If this token and others are legitimate, please use m4_pattern_allow.)
             # 19.07 的 aclocal (automake 1.15.1) 用 --datarootdir=$(STAGING_DIR_HOST)/share
             # 配的，默认只搜 staging_dir/host/share/aclocal，不看系统 /usr/share/aclocal。
-            # autoconf-archive 装了但宏找不到 → 把系统 aclocal 宏拷进 OpenWrt 的 staging 目录。
+            # autoconf-archive 装了但 OpenWrt aclocal 不搜系统目录 → 用仓库里的 ax_pthread.m4。
             echo "=== closedwifi：把 aclocal 宏（ax_pthread.m4）放进 staging_dir ==="
             mkdir -p staging_dir/host/share/aclocal
-            # 1) 仓库自带一份（不依赖 runner 的 apt/autoconf-archive 版本）——
-            #    放在 ../patches/ax_pthread.m4
+            # 只拷 ax_pthread.m4 —— 不要整批 cp /usr/share/aclocal/*.m4：
+            # Ubuntu jammy 的 /usr/share/aclocal/gettext.m4 是 gettext 0.20 的宏，
+            # 而 flex 2.6.4 的 po/Makefile.in.in 是 gettext 0.18 的 →
+            #   ** error: gettext infrastructure mismatch: using a Makefile.in.in
+            #      from gettext version 0.18 but the autoconf macros are from gettext version 0.20
+            #   make[5]: *** [Makefile:201: check-macro-version] Error 1
+            #   tools/flex/compile Error 2         （#118 Compile firmware 失败）
             cp -f ../patches/ax_pthread.m4 staging_dir/host/share/aclocal/ax_pthread.m4
-            # 2) 顺手把系统 aclocal 里其他宏也拷进去（部分包 autoreconf 会用）
-            cp -f /usr/share/aclocal/*.m4 staging_dir/host/share/aclocal/ 2>/dev/null || true
             ls -la staging_dir/host/share/aclocal/ax_pthread.m4
           else
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
