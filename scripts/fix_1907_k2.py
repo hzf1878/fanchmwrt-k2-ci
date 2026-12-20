@@ -352,14 +352,17 @@ def fix_ramips_sh() -> int:
 def fix_mklibs_cxxstd() -> int:
     """19.07 的 host 工具 mklibs (C++ 动态异常规范) 在 g++>=11 默认 C++17 下编不过。
 
-    #114 后续：Compile firmware 到 tools/mklibs 时
+    错误：
       src/mklibs-readelf/elf.hpp:52:56: error: ISO C++17 does not allow
         dynamic exception specifications
         const section &get_section(unsigned int i) const throw (std::out_of_range)
-    mklibs 0.1.35 用 `throw (std::bad_alloc)` 这类 C++98 写法；g++ 11 起默认
-    -std=gnu++17，直接报错。
+    mklibs 0.1.35 用 `throw (...) ` 这种 C++98 写法；g++ 11 起默认 -std=gnu++17。
 
-    修：给 tools/mklibs/Makefile 加 HOST_CXXFLAGS += -std=gnu++14（幂等）。
+    修法关键点（踩过两次）：必须把 CXXFLAGS 放到 include host-build.mk **之后** ——
+    19.07 的 include/host-build.mk 里 `HOST_MAKE_FLAGS =`（赋空）会清掉 include 之前
+    追加的内容；且 HOST_MAKE_VARS（环境变量方式）会被 automake 生成的 Makefile 里的
+    CXXFLAGS= 覆盖。所以要在 include 之后用 HOST_MAKE_FLAGS（make 命令行参数）：
+        HOST_MAKE_FLAGS += CXXFLAGS="$(HOST_CFLAGS) -std=gnu++14"
     """
     f = 'tools/mklibs/Makefile'
     if not os.path.exists(f):
@@ -367,25 +370,36 @@ def fix_mklibs_cxxstd() -> int:
         return 0
     with open(f, encoding='utf-8') as fh:
         s = fh.read()
-    if '-std=gnu++14' in s:
+    if '-std=gnu++14' in s and 'HOST_MAKE_FLAGS' in s and \
+       s.find('-std=gnu++14') > s.find('include $(INCLUDE_DIR)/host-build.mk'):
         print('  mklibs: CXXFLAGS -std=gnu++14 已是修复态')
         return 0
+
+    # 清掉旧版本可能留下的错误位置/错误写法
+    if 'HOST_CXXFLAGS += -std=gnu++14' in s:
+        s = re.sub(r'[^\n]*HOST_CXXFLAGS \+= -std=gnu\+\+14\n', '', s)
+    if '-std=gnu++14' in s:
+        # 去掉 include 之前的旧行
+        s = re.sub(r'(?m)^(?!\s*#)[^\n]*-std=gnu\+\+14[^\n]*\n', '', s)
+
     anchor = 'include $(INCLUDE_DIR)/host-build.mk'
     if anchor not in s:
         print('  mklibs: 未找到 host-build.mk 锚点')
         return 0
+    # 放在 include 之后（host-build.mk 里的 HOST_MAKE_FLAGS = 会清空之前的内容）
     s = s.replace(anchor,
+                  anchor + '\n'
                   '# 19.07 mklibs 0.1.35 用 C++98 动态异常规范（throw (...)）；'
                   'g++>=11 默认 C++17 不允许。\n'
-                  '# 注意：HOST_CXXFLAGS 没用 —— 19.07 的 host-build.mk 把它当环境变量传'
-                  '（$(HOST_MAKE_VARS) 在 $(MAKE) 前面），会被 automake 生成的 Makefile '
-                  '里的 CXXFLAGS 覆盖；\n'
-                  '# 必须用 HOST_MAKE_FLAGS（是命令行参数，优先级最高）。\n'
-                  'HOST_MAKE_FLAGS += CXXFLAGS="$(HOST_CFLAGS) -std=gnu++14"\n'
-                  '\n' + anchor, 1)
+                  '# HOST_MAKE_VARS（环境变量）会被 automake Makefile 的 CXXFLAGS= 覆盖；'
+                  'HOST_MAKE_FLAGS 是命令行参数、优先级最高。\n'
+                  '# 必须放在 include host-build.mk 之后 —— host-build.mk 里有 '
+                  '`HOST_MAKE_FLAGS =`（清空）会覆盖之前的值。\n'
+                  'HOST_MAKE_FLAGS += CXXFLAGS="$(HOST_CFLAGS) -std=gnu++14"',
+                  1)
     with open(f, 'w', encoding='utf-8') as fh:
         fh.write(s)
-    print('  mklibs: HOST_MAKE_FLAGS += CXXFLAGS="-O2 -std=gnu++14"')
+    print('  mklibs: include 之后追加 HOST_MAKE_FLAGS += CXXFLAGS="-O2 -std=gnu++14"')
     return 1
 
 def main() -> int:
