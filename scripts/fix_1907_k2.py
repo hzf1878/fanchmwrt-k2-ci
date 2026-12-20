@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+r"""OpenWrt 19.07 (closedwifi) 构建修复：把 25.12 的 k2-32m DTS 适配到 19.07，并修 defconfig 阶段。
+
+#110 失败现象：
+    tmp/.config-package.in:132345: syntax error
+    tmp/.config-package.in:132344: invalid option
+    tmp/.config-package.in:137014: syntax error
+    tmp/.config-package.in:137013: invalid option
+    make[1]: *** [include/toplevel.mk:142: menuconfig] Error 1
+    make: *** [include/toplevel.mk:97: .config] Error 2
+
+根因（19.07 的 package-metadata.pl 有两个 bug，被 luci feed 触发）：
+
+1. 在 19.07 的 package-metadata.pl 里 mconf_depends 的 vpackage 查表：
+       my $vdep = $vpackage{$depend};
+   `$depend` 此时已经带上了 `PACKAGE_` 前缀（由前面几行加上的），但 %vpackage 的 key
+   是不带前缀的包名 → 查表永远失败 → 落到 else 分支又把前缀加一次，生成
+   `depends on PACKAGE_PACKAGE_wpad-basic` 之类的垃圾行；
+   并且当多个 variant 的依赖被拼成 `A||B||C||D` 后，还会被再次包一层前缀，
+   最终产出 `depends on PACKAGE_hostapd-pkg||PACKAGE_wpad-...||` 这种**行尾悬空的 `||`**。
+   19.07 的 kconfig 语法不支持行尾悬空 `||` → syntax error / invalid option，
+   整个 `.config-package.in` 解析失败 → `make defconfig` / `menuconfig` 挂掉。
+
+2. mconf_conflicts 在 `$depend` 上同样没有处理 `PACKAGE_` 前缀，冲突检查失效。
+
+本脚本直接修补 19.07 的 scripts/package-metadata.pl（幂等）：
+
+  a) mconf_depends 的 vpackage 查表同时兼容带/不带 `PACKAGE_` 前缀的 key，并把
+     此前 autovivify 出来的空数组（`[]`）当作“查不到”；
+  a2) 19.07 的 hostapd Makefile 用 `@$(subst $(space),||,PACKAGE_xxx ...)` 拼
+     HOSTAPD_PROVIDERS/SUPPLICANT_PROVIDERS，末尾会残留一个 `||`
+     （`wpad-wolfssl||`）—— 进入 mconf_depends 时先剥掉尾部 `||`，否则查不到
+     vpackage、又拼一次前缀生成 PACKAGE_PACKAGE_wpad-wolfssl||；
+  b) mconf_conflicts 的 `$depend` 同样剥掉 `PACKAGE_` 前缀再查 `%package`。
+
+并补 19.07 缺的 K2 32M 板级支持（#110 之后 defconfig 能过、但编译阶段还会踩）：
+
+  c) 19.07 没有 mt7620a_phicomm_k2x.dtsi（只有 fanchmwrt 25.12 有），
+     我们拷过去的 MT7620A_PHICOMM_K2-32M.dts 里 `#include "mt7620a_phicomm_k2x.dtsi"`
+     找不到 → 生成一份 19.07 风格（基于 PSG1218.dtsi 同款节点）的
+     mt7620a_phicomm_k2x.dtsi（32M/16M 共用，fork 自 fanchmwrt 的 32M/16M dts 公共部分）；
+  d) 19.07 的 base-files/etc/board.d/02_network 不认识 `phicomm,k2-32m`：
+     补上 lan/wan 端口映射（与 k2g/psg1218 一致）和 MAC 偏移（factory 40/46）；
+  e) 19.07 的 base-files/lib/ramips.sh 没有 `Phicomm K2 (32M flash mod)` 的 model 分支：
+     补 *"K2-32M"* → name="k2-32m"，否则 board_name 为空 → 02_network 全不生效。
+
+用法（在 openwrt 源码根目录，即 `cd openwrt` 后）：
+    python3 ../scripts/fix_1907_k2.py
+"""
+import os
+import re
+import sys
+
+
+def patch_package_metadata() -> int:
+    """修 19.07 scripts/package-metadata.pl 的 vpackage 前缀查表 bug。"""
+    f = 'scripts/package-metadata.pl'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+
+    changed = 0
+
+    # a) mconf_depends: vdep 查表要兼容带 PACKAGE_ 前缀的 key
+    marker_a = '$vdep ||= $vpackage{substr($depend, 8)}'
+    if marker_a in s:
+        print('  package-metadata.pl: mconf_depends vpackage 查表已是修复态')
+    else:
+        old_a = '\t\t\tmy $vdep = $vpackage{$depend};\n'
+        new_a = ('\t\t\tmy $vdep = $vpackage{$depend};\n'
+                 '\t\t\t# 19.07 bug: 另一个分支先读过 $vpackage{$key}，把不存在的键 autovivify 成空数组 []，\n'
+                 '\t\t\t# 于是 defined $vdep 为真、@$vdep 却是空 —— 后面 `if ($vdep)` 判真但 @vdeps 空 →\n'
+                 '\t\t\t# $depend = shift @vdeps 变 undef → 到了 `$depend = "PACKAGE_$depend"` 时又拼一次前缀。\n'
+                 '\t\t\t# 这里统一把“空数组”当查不到。\n'
+                 '\t\t\t$vdep = undef if $vdep && !@$vdep;\n'
+                 '\t\t\t# 19.07 bug: $depend 此时已带 PACKAGE_ 前缀（非 kmod 依赖），'
+                 'vpackage 的 key 不带前缀 → 查不到 → 后面再拼一次前缀，'
+                 '产出 PACKAGE_PACKAGE_x / 行尾悬空 || 的垃圾行，让 kconfig 语法错误。\n'
+                 '\t\t\t' + marker_a + ' if $depend =~ /^PACKAGE_/;\n')
+        n = s.count(old_a)
+        if n:
+            s = s.replace(old_a, new_a, 1)
+            changed += 1
+            print('  package-metadata.pl: mconf_depends vpackage 前缀查表修复')
+        else:
+            print('  package-metadata.pl: mconf_depends 未找到锚点')
+
+    # a1c) hostapd 的 @...PACKAGE_wpad-wolfssl|| 末尾悬空 || 要先剥
+    marker_a1c = '$depend =~ s/\\|+$//;'
+    if marker_a1c in s:
+        print('  package-metadata.pl: 尾部 || 清理已是修复态')
+    else:
+        old_a1c = '\t\t$depend =~ s/^([@\\+]+)// and $flags = $1;\n'
+        new_a1c = ('\t\t$depend =~ s/^([@\\+]+)// and $flags = $1;\n'
+                   '\t\t# 19.07 bug: hostapd 的 DEPENDS 用 `@$(subst $(space),||,PACKAGE_xxx PACKAGE_yyy)` 拼出的\n'
+                   '\t\t# 列表末尾会残留一个 `||`（前缀被 `@` 吃掉后还剩 `wpad-wolfssl||`），\n'
+                   '\t\t# vpackage 查不到这个带尾巴的 key，后面就会拼出 PACKAGE_PACKAGE_wpad-wolfssl||。\n'
+                   '\t\t# 这里把尾部悬空的 `||` 去掉。\n'
+                   '\t\t$depend =~ s/\\|+$//;\n')
+        if old_a1c in s:
+            s = s.replace(old_a1c, new_a1c, 1)
+            changed += 1
+            print('  package-metadata.pl: 尾部悬空 || 清理')
+        else:
+            print('  package-metadata.pl: 尾部 || 锚点未找到')
+
+    # a2) else 分支（无 + 前缀的依赖，如 hostapd-utils 的 PACKAGE_wpad...）：
+    #     同样要剥前缀查 vpackage，否则又拼一次 PACKAGE_ 前缀。
+    marker_a2 = '$vdep ||= $vpackage{substr($depend, 8)} if $depend =~ /^PACKAGE_/;\n\t\t\tif ($vdep && @$vdep > 0)'
+    if marker_a2 in s:
+        print('  package-metadata.pl: mconf_depends else 分支已是修复态')
+    else:
+        old_a2 = ('\t\t\tmy $vdep = $vpackage{$depend};\n'
+                  '\t\t\tif ($vdep && @$vdep > 0) {\n')
+        new_a2 = ('\t\t\tmy $vdep = $vpackage{$depend};\n'
+                  '\t\t\t$vdep = undef if $vdep && !@$vdep;\n'
+                  '\t\t\t$vdep ||= $vpackage{substr($depend, 8)} if $depend =~ /^PACKAGE_/;\n'
+                  '\t\t\tif ($vdep && @$vdep > 0) {\n')
+        if old_a2 in s:
+            s = s.replace(old_a2, new_a2, 1)
+            changed += 1
+            print('  package-metadata.pl: mconf_depends else 分支 vpackage 前缀查表修复')
+        else:
+            print('  package-metadata.pl: mconf_depends else 分支未找到锚点')
+
+    # b) mconf_conflicts: 剥前缀再查 %package
+    marker_b = 'foreach my $depend (@$depends) {\n\t\t$depend = substr($depend, 8)'
+    if marker_b in s:
+        print('  package-metadata.pl: mconf_conflicts 已是修复态')
+    else:
+        old_b = '\tforeach my $depend (@$depends) {\n\t\tnext unless $package{$depend};\n'
+        new_b = ('\tforeach my $depend (@$depends) {\n'
+                 '\t\t$depend = substr($depend, 8) if $depend =~ /^PACKAGE_/;\n'
+                 '\t\tnext unless $package{$depend};\n')
+        n = s.count(old_b)
+        if n:
+            s = s.replace(old_b, new_b, 1)
+            changed += 1
+            print('  package-metadata.pl: mconf_conflicts 前缀修复')
+        else:
+            print('  package-metadata.pl: mconf_conflicts 未找到锚点')
+
+    if changed:
+        with open(f, 'w', encoding='utf-8') as fh:
+            fh.write(s)
+    return changed
+
+
+K2X_DTSI = r'''// SPDX-License-Identifier: GPL-2.0-or-later
+/* Phicomm K2 (32M/16M flash mod) 公共 dtsi —— OpenWrt 19.07 版。
+ *
+ * fanchmwrt 25.12 的 mt7620a_phicomm_k2x.dtsi 在 19.07 里不存在；这里按
+ * 19.07 的 PSG1218.dtsi 结构（mt7620a.dtsi + gpio0 + spi0 分区表 + pcie wmac）
+ * 重建一份 32M/16M 共用的节点。分区大小由各自 dts 的 &partitions 覆盖。
+ */
+#include "mt7620a.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+/ {
+	compatible = "phicomm,psg1218", "ralink,mt7620a-soc";
+
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <20>;
+
+		reset {
+			label = "reset";
+			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+		};
+	};
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&spi0 {
+	status = "okay";
+
+	m25p80@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x0 0x30000>;
+				read-only;
+			};
+
+			partition@30000 {
+				label = "u-boot-env";
+				reg = <0x30000 0x10000>;
+				read-only;
+			};
+
+			factory: partition@40000 {
+				label = "factory";
+				reg = <0x40000 0x10000>;
+				read-only;
+			};
+
+			partition@50000 {
+				compatible = "denx,uimage";
+				label = "firmware";
+				reg = <0x50000 0x7b0000>;
+			};
+		};
+	};
+};
+
+&pcie {
+	status = "okay";
+};
+
+&pcie0 {
+	mt76@0,0 {
+		reg = <0x0000 0 0 0 0>;
+		mediatek,mtd-eeprom = <&factory 0x8000>;
+		ieee80211-freq-limit = <5000000 6000000>;
+	};
+};
+
+&wmac {
+	ralink,mtd-eeprom = <&factory 0>;
+};
+'''
+
+
+def fix_dts() -> int:
+    """19.07 缺 mt7620a_phicomm_k2x.dtsi：补一份（幂等）。"""
+    dts_dir = 'target/linux/ramips/dts'
+    dtsi = os.path.join(dts_dir, 'mt7620a_phicomm_k2x.dtsi')
+    if not os.path.isdir(dts_dir):
+        print('  [skip] %s 不存在（不是 ramips 源码树？）' % dts_dir)
+        return 0
+    if not os.path.exists(dtsi):
+        with open(dtsi, 'w', encoding='utf-8') as fh:
+            fh.write(K2X_DTSI)
+        print('  dts: 新增 mt7620a_phicomm_k2x.dtsi（19.07 版）')
+    else:
+        print('  dts: mt7620a_phicomm_k2x.dtsi 已存在')
+
+    # 32M dts 若已拷进来但 include 名不匹配（25.12 的 include 拼写），兜底核对
+    dts32 = os.path.join(dts_dir, 'MT7620A_PHICOMM_K2-32M.dts')
+    if os.path.exists(dts32):
+        with open(dts32, encoding='utf-8') as fh:
+            s = fh.read()
+        if 'mt7620a_phicomm_k2x.dtsi' not in s:
+            print('  dts: MT7620A_PHICOMM_K2-32M.dts 未 include k2x.dtsi（按原样保留）')
+        else:
+            print('  dts: MT7620A_PHICOMM_K2-32M.dts -> mt7620a_phicomm_k2x.dtsi OK')
+    else:
+        print('  dts: MT7620A_PHICOMM_K2-32M.dts 未就位（应在 Apply patches 步骤拷入）')
+    return 0
+
+
+BOARD_NETWORK_BLOCK = (
+    '\tphicomm,k2-32m)\n'
+    '\t\tucidef_add_switch "switch0" \\\n'
+    '\t\t\t"0:lan:4" "1:lan:3" "2:lan:2" "3:lan:1" "5:wan" "6@eth0"\n'
+    '\t\t;;\n'
+)
+
+
+def fix_board_network() -> int:
+    """19.07 02_network 不认识 phicomm,k2-32m：补端口映射和 MAC。"""
+    f = 'target/linux/ramips/base-files/etc/board.d/02_network'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    changed = 0
+
+    # 1) 接口/端口映射：找 k2g 的块，在它前面加 k2-32m
+    k2g = ('\tphicomm,k2g)\n'
+           '\t\tucidef_add_switch "switch0" \\\n'
+           '\t\t\t"0:lan:4" "1:lan:3" "2:lan:2" "3:lan:1" "5:wan" "6@eth0"\n'
+           '\t\t;;\n')
+    if 'phicomm,k2-32m)' not in s:
+        if k2g in s:
+            s = s.replace(k2g, BOARD_NETWORK_BLOCK + k2g, 1)
+            changed += 1
+            print('  02_network: 补 phicomm,k2-32m 端口映射')
+        else:
+            print('  02_network: 未找到 k2g 锚点，跳过端口映射')
+
+    # 2) MAC 偏移：lan=factory 40 / wan=factory 46（与 k2g 相同）
+    mac_anchor = ('\toy-0001|\\\n'
+                  '\tphicomm,k2g)\n'
+                  '\t\tlan_mac=$(mtd_get_mac_binary factory 40)\n'
+                  '\t\twan_mac=$(mtd_get_mac_binary factory 46)\n'
+                  '\t\t;;\n')
+    mac_new = ('\toy-0001|\\\n'
+               '\tphicomm,k2-32m|\\\n'
+               '\tphicomm,k2g)\n'
+               '\t\tlan_mac=$(mtd_get_mac_binary factory 40)\n'
+               '\t\twan_mac=$(mtd_get_mac_binary factory 46)\n'
+               '\t\t;;\n')
+    if 'phicomm,k2-32m|' not in s:
+        if mac_anchor in s:
+            s = s.replace(mac_anchor, mac_new, 1)
+            changed += 1
+            print('  02_network: 补 phicomm,k2-32m MAC 偏移')
+        else:
+            print('  02_network: 未找到 k2g MAC 锚点，跳过')
+
+    if changed:
+        with open(f, 'w', encoding='utf-8') as fh:
+            fh.write(s)
+    return changed
+
+
+def fix_ramips_sh() -> int:
+    """19.07 ramips.sh 没有 K2-32M 的 model 分支：补上，否则 board_name 空。"""
+    f = 'target/linux/ramips/base-files/lib/ramips.sh'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    if 'name="k2-32m"' in s or 'Phicomm K2 (32M flash mod)' in s:
+        print('  ramips.sh: k2-32m 分支已存在')
+        return 0
+    km = '\t*"K2P")\n\t\tname="k2p"\n\t\t;;\n'
+    new = ('\t*"K2P")\n\t\tname="k2p"\n\t\t;;\n'
+           '\t*"K2 (32M flash mod)")\n'
+           '\t\tname="k2-32m"\n'
+           '\t\t;;\n')
+    if km in s:
+        s = s.replace(km, new, 1)
+        with open(f, 'w', encoding='utf-8') as fh:
+            fh.write(s)
+        print('  ramips.sh: 补 Phicomm K2 (32M flash mod) -> k2-32m')
+        return 1
+    print('  ramips.sh: 未找到 K2P 锚点，跳过')
+    return 0
+
+
+def main() -> int:
+    print('=== fix_1907_k2：19.07 package-metadata 前缀 bug + K2 32M 板级支持 ===')
+    patch_package_metadata()
+    fix_dts()
+    fix_board_network()
+    fix_ramips_sh()
+    print('=== fix_1907_k2 done ===')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

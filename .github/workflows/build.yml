@@ -1008,6 +1008,11 @@ jobs:
             python3 ../scripts/register_k2_1907.py
             # 19.07 的 DTS 命名是老的 MT7620A_PHICOMM_K2-32M（大写）；把我们的 dts 拷过去
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/MT7620A_PHICOMM_K2-32M.dts
+            # #110 失败：19.07 的 scripts/package-metadata.pl 会把带 PACKAGE_ 前缀的依赖
+            # 再拼一次前缀（PACKAGE_PACKAGE_wpad-basic / 行尾悬空 ||），kconfig 语法错误。
+            # 这里修 19.07 的 package-metadata.pl，并补齐 19.07 缺的 K2 板级支持
+            # （mt7620a_phicomm_k2x.dtsi、02_network 端口/MAC、ramips.sh 板名）。
+            python3 ../scripts/fix_1907_k2.py
             # 19.07 的 DTS 语法：老的 include 风格，直接复用 fanchmwrt 的 32m dts 需检查 include 文件是否存在
             ls target/linux/ramips/dts/ | grep -i "k2x" || true
             # 混合 WiFi 的一次性设置脚本（2.4G 开源 mt76，5G 闭源 mt7612）
