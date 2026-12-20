@@ -447,6 +447,71 @@ def fix_scons_python3() -> int:
     print('  scons: pywrap.sh 加 python3 回退')
     return 1
 
+
+def fix_squashfskit_fcommon() -> int:
+    """19.07 的 host 工具 squashfskit-v4.14 在 gcc>=10 下链接失败（-fno-common 默认）。
+
+    #121 后续：Compile firmware 过了 scons 之后挂在 tools/squashfskit4：
+      /usr/bin/ld: read_fs.o:(.bss+0x0): multiple definition of `fwriter_buffer';
+                      mksquashfs.o:(.bss+0x400bf0): first defined here
+      /usr/bin/ld: ... multiple definition of `bwriter_buffer' ...
+      collect2: error: ld returned 1 exit status
+      make[4]: *** [Makefile:257: mksquashfs] Error 1
+    gcc 10 起默认 -fno-common，squashfs-tools 4.14 的头文件里把这两个全局缓冲区
+    定义（不是 extern）放进多个 .c → multiple definition。
+
+    修：给 tools/squashfskit4/Makefile 的 EXTRA_CFLAGS 追加 -fcommon
+    （squashfs-tools 的 Makefile 里 CFLAGS += $(EXTRA_CFLAGS)）。
+    """
+    f = 'tools/squashfskit4/Makefile'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    if '-fcommon' in s:
+        print('  squashfskit4: -fcommon 已是修复态')
+        return 0
+    old = 'EXTRA_CFLAGS="-I$(STAGING_DIR_HOST)/include"'
+    new = 'EXTRA_CFLAGS="-I$(STAGING_DIR_HOST)/include -fcommon"'
+    if old not in s:
+        print('  squashfskit4: 未找到 EXTRA_CFLAGS 锚点')
+        return 0
+    s = s.replace(old, new, 1)
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(s)
+    print('  squashfskit4: EXTRA_CFLAGS += -fcommon')
+    return 1
+
+
+def fix_host_cflags_fcommon() -> int:
+    """全局给 host 工具加 -fcommon：gcc>=10 默认 -fno-common，19.07 一堆
+    host 工具（squashfskit4 的 fwriter_buffer/bwriter_buffer……）会
+    multiple definition。19.07 上游没加（buildbot 用旧 gcc），我们在 runner
+    上是新 gcc，干脆在 rules.mk 的 HOST_CFLAGS 里统一加 -fcommon。
+    """
+    f = 'rules.mk'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    if 'HOST_CFLAGS:=-O2 $(HOST_CPPFLAGS) -fcommon' in s or 'HOST_CFLAGS:=-O2 $(HOST_CPPFLAGS) -fcommon' in s:
+        print('  rules.mk: HOST_CFLAGS -fcommon 已是修复态')
+        return 0
+    old = 'HOST_CFLAGS:=-O2 $(HOST_CPPFLAGS)\n'
+    new = ('HOST_CFLAGS:=-O2 $(HOST_CPPFLAGS) -fcommon\n'
+           '# ^ 19.07 原版是 HOST_CFLAGS:=-O2 $(HOST_CPPFLAGS)；gcc>=10 默认 -fno-common，'
+           'squashfskit4 等 host 工具 multiple definition，这里统一加 -fcommon（gcc9 时代默认）。\n')
+    if old not in s:
+        print('  rules.mk: 未找到 HOST_CFLAGS 锚点')
+        return 0
+    s = s.replace(old, new, 1)
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(s)
+    print('  rules.mk: HOST_CFLAGS += -fcommon（全局 host 工具）')
+    return 1
+
 def main() -> int:
     print('=== fix_1907_k2：19.07 package-metadata 前缀 bug + K2 32M 板级支持 ===')
     patch_package_metadata()
@@ -455,6 +520,8 @@ def main() -> int:
     fix_ramips_sh()
     fix_mklibs_cxxstd()
     fix_scons_python3()
+    fix_squashfskit_fcommon()
+    fix_host_cflags_fcommon()
     print('=== fix_1907_k2 done ===')
     return 0
 
