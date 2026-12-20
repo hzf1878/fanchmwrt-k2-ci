@@ -512,6 +512,43 @@ def fix_host_cflags_fcommon() -> int:
     print('  rules.mk: HOST_CFLAGS += -fcommon（全局 host 工具）')
     return 1
 
+
+def fix_wireless_regdb_python3() -> int:
+    """19.07 的 package/firmware/wireless-regdb 用 $(STAGING_DIR_HOST)/bin/python 跑 db2fw.py。
+
+    #122 后续：tools 全过（mklibs/scons/squashfskit4 都过了），进 package 编译阶段挂在
+    package/firmware/wireless-regdb：
+      $(STAGING_DIR_HOST)/bin/python .../db2fw.py .../regulatory.db .../db.txt
+      sh: line 1: .../staging_dir/host/bin/python: No such file or directory
+      Makefile:34: .../.built] Error 127
+
+    根因：19.07 的 include/prereq.mk 有 CleanupPython3：如果
+    staging_dir/host/bin/python 是 Python 3，就把它 rm 掉（19.07 假设 host
+    python 必须是 Python 2）。runner 上是 python3 → 被删了。
+    而 wireless-regdb 2019.06.03 的 db2fw.py 本身是 py3 兼容的
+    （已带 upstream `regdb: fix compatibility with python2` 补丁，两种都支持）。
+
+    修：把该 Makefile 里 $(STAGING_DIR_HOST)/bin/$(PYTHON) 换成系统 python3。
+    """
+    f = 'package/firmware/wireless-regdb/Makefile'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    old = '$(STAGING_DIR_HOST)/bin/$(PYTHON)'
+    if old not in s:
+        if 'python3' in s:
+            print('  wireless-regdb: python3 已是修复态')
+        else:
+            print('  wireless-regdb: 未找到 $(STAGING_DIR_HOST)/bin/$(PYTHON)')
+        return 0
+    s = s.replace(old, 'python3', 1)
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(s)
+    print('  wireless-regdb: $(STAGING_DIR_HOST)/bin/$(PYTHON) -> python3')
+    return 1
+
 def main() -> int:
     print('=== fix_1907_k2：19.07 package-metadata 前缀 bug + K2 32M 板级支持 ===')
     patch_package_metadata()
@@ -522,6 +559,7 @@ def main() -> int:
     fix_scons_python3()
     fix_squashfskit_fcommon()
     fix_host_cflags_fcommon()
+    fix_wireless_regdb_python3()
     print('=== fix_1907_k2 done ===')
     return 0
 
