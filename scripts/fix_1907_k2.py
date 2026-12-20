@@ -402,6 +402,51 @@ def fix_mklibs_cxxstd() -> int:
     print('  mklibs: include 之后追加 HOST_MAKE_FLAGS += CXXFLAGS="-O2 -std=gnu++14"')
     return 1
 
+
+def fix_scons_python3() -> int:
+    """19.07 的 host 工具 scons 3.0.5 的 pywrap.sh 只认 Python 2（runner 上没有）。
+
+    #120 后续：Compile firmware 过了 mklibs / mpfr / flex 等，挂在 tools/scons：
+      ./files/pywrap.sh .../setup.py install --prefix=...
+      Unable to find a Python 2.x interpreter for executing .../setup.py install ...
+      Makefile:35: .../stamp/.scons_installed] Error 1
+      tools/scons/compile Error 2
+
+    原因：19.07 tools/scons/files/pywrap.sh 里只循环找 python/python2/python2.7…
+    有输出 "Python 2" 的解释器；Ubuntu 22.04 没有 python2。
+    SCons 3.0.5 本身支持 Python 3.5+（README 写明），setup.py 也能用 py3 安装。
+
+    修：给 pywrap.sh 加 python3 回退（找不到 python2 时 exec python3）。
+    """
+    f = 'tools/scons/files/pywrap.sh'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    if 'python3 fallback' in s:
+        print('  scons: pywrap.sh python3 回退已是修复态')
+        return 0
+    old = 'echo "Unable to find a Python 2.x interpreter for executing ${arg1:+$arg1 }$@ !" >&2\nexit 1\n'
+    new = ('# python3 fallback: runner(ubuntu-22.04) 没有 python2；SCons 3.0.5 支持 Python 3.5+\n'
+           'for bin in python3 python3.10 python3.11 python3.12; do\n'
+           '    case "$($bin -V 2>&1)" in\n'
+           '        "Python 3"*) exec $bin $arg1 "$@" ;;\n'
+           '    esac\n'
+           'done\n'
+           '\n'
+           'echo "Unable to find a Python interpreter for executing ${arg1:+$arg1 }$@ !" >&2\n'
+           'exit 1\n')
+    if old not in s:
+        print('  scons: pywrap.sh 未找到 Python 2 报错锚点')
+        return 0
+    s = s.replace(old, new, 1)
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(s)
+    os.chmod(f, 0o755)
+    print('  scons: pywrap.sh 加 python3 回退')
+    return 1
+
 def main() -> int:
     print('=== fix_1907_k2：19.07 package-metadata 前缀 bug + K2 32M 板级支持 ===')
     patch_package_metadata()
@@ -409,6 +454,7 @@ def main() -> int:
     fix_board_network()
     fix_ramips_sh()
     fix_mklibs_cxxstd()
+    fix_scons_python3()
     print('=== fix_1907_k2 done ===')
     return 0
 
