@@ -1034,9 +1034,22 @@ jobs:
             install -d files/etc/uci-defaults
             cp ../patches/conditional/98-closedwifi-hybrid files/etc/uci-defaults/
             chmod 755 files/etc/uci-defaults/98-closedwifi-hybrid
-            # 19.07 没有 apk/USE_APK、没有 fwx/sqm/qosmate 那套 config；后面的步骤对
-            # 这个源全部不适用，所以写完 .config 就结束本 step（跳过 defconfig 前的校验）。
-            echo "closedwifi: .config written, skip rest of Load build config"
+            # 手写的 .config 只有 TARGET_ramips / TARGET_ramips_mt7620 / DEVICE_phicomm_k2-32m
+            # 这些输入项，缺 kconfig 派生的 CONFIG_TARGET_BOARD="ramips"、
+            # CONFIG_TARGET_SUBTARGET="mt7620"、CONFIG_TARGET_PROFILE、CONFIG_TARGET_ARCH_PACKAGES。
+            # 没有它们 → rules.mk 里 BOARD 为空 → target/linux//Makefile（双斜杠）→
+            #   make[5]: *** prereq: No such file or directory.  Stop.
+            #   include/toplevel.mk:205: prereq] Error 2
+            # （#113 失败原因）
+            # 所以这里必须跑一次 make defconfig，把派生项补出来。
+            echo "=== closedwifi: make defconfig（补目标/子目标/ARCH 等派生项）==="
+            make defconfig
+            echo "=== closedwifi: defconfig 后关键项 ==="
+            grep -E '^CONFIG_(TARGET_BOARD|TARGET_SUBTARGET|TARGET_PROFILE|TARGET_ARCH_PACKAGES|TARGET_ramips_mt7620_DEVICE_phicomm_k2-32m)=' .config
+            grep -E '^CONFIG_PACKAGE_(mt7612|mt7620|kmod-mt76x2|mt76x2|luci)=' .config || true
+            # 19.07 没有 apk/USE_APK、没有 fwx/sqm/qosmate 那套 config；后面的 25.12 校验
+            # 对 19.07 全部不适用，所以 defconfig 完就结束本 step。
+            echo "closedwifi: .config ready (defconfig done), skip rest of Load build config"
             exit 0
           fi
 
