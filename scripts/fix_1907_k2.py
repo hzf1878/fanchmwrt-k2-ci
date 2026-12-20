@@ -549,6 +549,47 @@ def fix_wireless_regdb_python3() -> int:
     print('  wireless-regdb: $(STAGING_DIR_HOST)/bin/$(PYTHON) -> python3')
     return 1
 
+
+def fix_1907_ipkg_provides_order() -> int:
+    """#123 失败：wpad-basic is missing dependencies for the following libraries: libnl-tiny.so
+
+    背景：19.07 的并行 make（make -j$(nproc)）没有保证“依赖包的 .provides 先生成”。
+    include/package-ipkg.mk 里：
+        $(PKG_INFO_DIR)/$(1).provides $$(IPKG_$(1)): $(STAMP_BUILT) $(INCLUDE_DIR)/package-ipkg.mk
+    这个 recipe 会 cat 每个 IDEPEND 的 .provides 来合并出 wpad-basic.provides。
+    并行构建时 wpad-basic 可能先于 libnl-tiny 的 recipe 运行 → libnl-tiny.provides
+    还不存在（19.07 的 find_library_dependencies 只对带 ABI_VERSION 的包生成
+    .version 顺序依赖，libnl-tiny 没有 ABI_VERSION）→ wpad-basic.provides 缺
+    libnl-tiny.so → CheckDependencies 报 missing → Error 1。
+    随后 `make -j1 V=s` 重试也不会重生成 provides（文件已存在、比 STAMP_BUILT 新）。
+
+    修：给这个 recipe 的 prerequisites 加 IDEPEND 的 .provides 依赖：
+        $$(patsubst %,$(PKG_INFO_DIR)/%.provides,$$(IDEPEND_$(1)))
+    这样 make 会等依赖包的 provides 文件（它又依赖该包的 STAMP_BUILT）生成，
+    并行顺序自然正确。
+    """
+    f = 'include/package-ipkg.mk'
+    if not os.path.exists(f):
+        print('  [skip] %s 不存在' % f)
+        return 0
+    with open(f, encoding='utf-8') as fh:
+        s = fh.read()
+    if '$$(patsubst %,$(PKG_INFO_DIR)/%.provides,$$(IDEPEND_$(1)))\n' in s and '$(INCLUDE_DIR)/package-ipkg.mk $$(patsubst' in s:
+        print('  package-ipkg.mk: provides 依赖顺序已是修复态')
+        return 0
+    anchor = '    $(PKG_INFO_DIR)/$(1).provides $$(IPKG_$(1)): $(STAMP_BUILT) $(INCLUDE_DIR)/package-ipkg.mk\n'
+    if anchor not in s:
+        print('  package-ipkg.mk: 未找到 provides recipe 锚点')
+        return 0
+    new = ('    # 19.07: 并行 make 下要保证依赖包的 .provides 先生成（wpad-basic missing libnl-tiny.so）\n'
+           '    $(PKG_INFO_DIR)/$(1).provides $$(IPKG_$(1)): $(STAMP_BUILT) $(INCLUDE_DIR)/package-ipkg.mk '
+           '$$(patsubst %,$(PKG_INFO_DIR)/%.provides,$$(IDEPEND_$(1)))\n')
+    s = s.replace(anchor, new, 1)
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(s)
+    print('  package-ipkg.mk: provides recipe 加 IDEPEND .provides 依赖（修并行顺序）')
+    return 1
+
 def main() -> int:
     print('=== fix_1907_k2：19.07 package-metadata 前缀 bug + K2 32M 板级支持 ===')
     patch_package_metadata()
@@ -560,6 +601,7 @@ def main() -> int:
     fix_squashfskit_fcommon()
     fix_host_cflags_fcommon()
     fix_wireless_regdb_python3()
+    fix_1907_ipkg_provides_order()
     print('=== fix_1907_k2 done ===')
     return 0
 
