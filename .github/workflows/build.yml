@@ -657,7 +657,8 @@ jobs:
             build-essential ccache ecj fastjar file g++ gawk gettext git \
             java-propose-classpath libelf-dev libncurses5-dev libncursesw5-dev \
             libssl-dev python3 python3-setuptools python3-dev \
-            rsync subversion swig time xsltproc zlib1g-dev unzip wget
+            rsync subversion swig time xsltproc zlib1g-dev unzip wget \
+            autoconf-archive
 
       - name: Clone upstream source
         run: |
@@ -759,6 +760,20 @@ jobs:
             mkdir -p tools/m4/patches
             cp ../patches/m4-020-glibc-2.34-sigstksz.patch tools/m4/patches/020-glibc-2.34-sigstksz.patch
             ls -la tools/m4/patches/
+            # #117：mpfr 4.0.2 的 autoreconf 报
+            #   configure:13638: error: possibly undefined macro: AX_PTHREAD
+            #     (If this token and others are legitimate, please use m4_pattern_allow.)
+            # 19.07 的 aclocal (automake 1.15.1) 用 --datarootdir=$(STAGING_DIR_HOST)/share
+            # 配的，默认只搜 staging_dir/host/share/aclocal，不看系统 /usr/share/aclocal。
+            # autoconf-archive 装了但宏找不到 → 把系统 aclocal 宏拷进 OpenWrt 的 staging 目录。
+            echo "=== closedwifi：把 aclocal 宏（ax_pthread.m4）放进 staging_dir ==="
+            mkdir -p staging_dir/host/share/aclocal
+            # 1) 仓库自带一份（不依赖 runner 的 apt/autoconf-archive 版本）——
+            #    放在 ../patches/ax_pthread.m4
+            cp -f ../patches/ax_pthread.m4 staging_dir/host/share/aclocal/ax_pthread.m4
+            # 2) 顺手把系统 aclocal 里其他宏也拷进去（部分包 autoreconf 会用）
+            cp -f /usr/share/aclocal/*.m4 staging_dir/host/share/aclocal/ 2>/dev/null || true
+            ls -la staging_dir/host/share/aclocal/ax_pthread.m4
           else
             cp ../patches/mt7620a_phicomm_k2-32m.dts target/linux/ramips/dts/
             python3 ../scripts/register_device.py
